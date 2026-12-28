@@ -21,15 +21,17 @@ column and pour it to jump to the unread messages.
 
 ## Rendering
 - Physics runs on the CPU in `TideView` (fixed 1/120 s step, no allocations in draw).
-- **OpenGL ES 3.0** (`TideGLView`, a `TextureView` with its own EGL context) draws everything in one fragment
-  shader: glass, layered water, and the liquid outside the glass as a metaball field, so the column, blob and every flying
-  droplet merge into one body with lit normals. If EGL, the context or the shader fail, the Canvas path in
-  `TideView` takes over automatically.
+- **OpenGL ES 3.0** (`TideGLView` + `assets/tide.frag`): rays are traced through a hollow glass sphere with water
+  (refraction at every wall, total internal reflection at the surface, Fresnel reflections, dispersion, absorption),
+  refracting a low-resolution snapshot of the chat behind the button, with foam, beads and running drops, a focused
+  caustic and light shafts. The liquid outside the glass is a metaball field. If EGL, the context or the shader
+  fail, the Canvas path in `TideView` takes over automatically.
+- An empty or almost empty glass breathes softly; a new live message lands with a light haptic tick.
 - Colours come from the current theme (`key_chat_messagePanelSend`).
 
 ## Files
 - `Components/chat/buttons/TideView.java`: state, physics, entry animation, Canvas fallback, snapshot for GL.
-- `Components/chat/buttons/TideGLView.java`: EGL/GLES3 renderer and the shader.
+- `Components/chat/buttons/TideGLView.java`: EGL/GLES3 renderer; `assets/tide.frag`: the shader.
 - `Components/chat/buttons/ChatActivityBlurredRoundPageDownButton.java`: pull gesture (works whether or not a
   child consumed ACTION_DOWN), counter hand-off during the fill animation.
 - `Components/chat/layouts/ChatActivitySideControlsButtonsLayout.java`: bigger flask (68 dp), no clipping.

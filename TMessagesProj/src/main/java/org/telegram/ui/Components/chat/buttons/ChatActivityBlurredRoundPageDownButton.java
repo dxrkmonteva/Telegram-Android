@@ -62,6 +62,12 @@ public class ChatActivityBlurredRoundPageDownButton extends FrameLayout {
         });
     }
 
+    public void setTideBackdrop(TideView.Backdrop backdrop) {
+        if (tideView != null) {
+            tideView.setBackdrop(backdrop);
+        }
+    }
+
     /** Starts the pull when the finger travels up far enough; works whether or not a child consumed ACTION_DOWN. */
     private boolean checkStartPull(MotionEvent ev) {
         float dy = downY - ev.getY();

@@ -4,6 +4,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -57,7 +58,23 @@ public class TideView extends View implements SensorEventListener {
         void onProgress(int landed, int total);
     }
 
+    /** Draws whatever is behind the button, in the coordinates of {@code target}; used for refraction. */
+    public interface Backdrop {
+        void draw(Canvas canvas, View target);
+    }
+
+    private static final float BACKDROP_SCALE = 0.4f;
+    private static final long BACKDROP_INTERVAL = 80;
+
     private final Theme.ResourcesProvider resourcesProvider;
+    private Backdrop backdrop;
+    private Bitmap backdropBitmap;
+    private boolean backdropPosted;
+    private long backdropTime;
+    private int backdropFailures;
+    private float idle;           // 1 = empty or almost empty glass, it breathes on its own
+    private float idleTimer;
+    private final Runnable captureBackdrop = this::captureBackdrop;
 
     // geometry
     private float cx, cy, R;
@@ -271,6 +288,42 @@ public class TideView extends View implements SensorEventListener {
         return pour;
     }
 
+    public void setBackdrop(Backdrop b) {
+        backdrop = b;
+        backdropFailures = 0;
+    }
+
+    private void captureBackdrop() {
+        backdropPosted = false;
+        if (backdrop == null || gl == null || !isAttachedToWindow() || getWidth() <= 0 || getHeight() <= 0) {
+            return;
+        }
+        backdropTime = SystemClock.uptimeMillis();
+        try {
+            int w = Math.max(1, Math.round(getWidth() * BACKDROP_SCALE));
+            int h2 = Math.max(1, Math.round(getHeight() * BACKDROP_SCALE));
+            if (backdropBitmap == null || backdropBitmap.getWidth() != w || backdropBitmap.getHeight() != h2) {
+                backdropBitmap = Bitmap.createBitmap(w, h2, Bitmap.Config.ARGB_8888);
+            }
+            Canvas c = new Canvas(backdropBitmap);
+            c.scale(w / (float) getWidth(), h2 / (float) getHeight());
+            backdrop.draw(c, this);
+            synchronized (gl.lock) {
+                // hand the fresh frame to the renderer and draw the next one into the old bitmap
+                Bitmap old = gl.background;
+                gl.background = backdropBitmap;
+                gl.backgroundDirty = true;
+                backdropBitmap = old;
+            }
+            gl.commit();
+        } catch (Throwable t) {
+            org.telegram.messenger.FileLog.e(t);
+            if (++backdropFailures >= 3) {
+                backdrop = null;
+            }
+        }
+    }
+
     public void setGL(TideGLView g) {
         gl = g;
     }
@@ -297,6 +350,8 @@ public class TideView extends View implements SensorEventListener {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        removeCallbacks(captureBackdrop);
+        backdropPosted = false;
         stopSensor();
     }
 
@@ -402,6 +457,9 @@ public class TideView extends View implements SensorEventListener {
         float s = Math.min(1f, blobY / dp(PULL_MAX_DP));
         float eff = Math.max(0f, level * (1f - 0.5f * drain) - 0.25f * s * level);
         float flat = cy + R - eff * 2f * R;
+        if (eff > 0.005f) {
+            flat += dp(1.3f) * idle * (float) Math.sin(time * 1.6f);
+        }
         float d = (flat - cy) * (float) Math.sqrt(1f + slope * slope);
         return Math.max(cy - R * 0.98f, Math.min(cy + R * 0.98f, cy + d));
     }
@@ -519,6 +577,20 @@ public class TideView extends View implements SensorEventListener {
                 entrySpawned++;
             }
             alive = true;
+        }
+
+        // idle breathing: an almost empty glass keeps swaying softly and gets a small swell now and then
+        float idleTarget = entryActive || pulling ? 0f : Math.max(0f, 1f - lastCount / 5f);
+        idle += (idleTarget - idle) * Math.min(1f, dt * 1.5f);
+        idleTimer += dt;
+        if (idleTimer > 3.4f) {
+            idleTimer = 0;
+            if (idle > 0.3f) {
+                int at = N / 4 + (int) (rnd() * N / 2);
+                for (int k = -5; k <= 5; k++) {
+                    v[at + k] += dp(38) * idle * (1f - Math.abs(k) / 6f);
+                }
+            }
         }
 
         // level spring
@@ -669,6 +741,10 @@ public class TideView extends View implements SensorEventListener {
                     glint = Math.max(glint, 0.6f);
                     crown(px[i], sy);
                     removeParticle(i);
+                    if (!entryDrop) {
+                        // a new message landed in the glass: one light tick
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    }
                     if (entryDrop && entryActive) {
                         entryLanded++;
                         levelTarget = levelFor(entryLanded);
@@ -937,7 +1013,7 @@ public class TideView extends View implements SensorEventListener {
     private void pushGL(float yc, boolean column) {
         float left = cx - R;
         float st = 2f * R / N;
-        float amb = dp(0.7f);
+        float amb = dp(0.7f + 0.8f * idle);
         float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
         synchronized (gl.lock) {
             for (int i = 0; i <= N; i++) {
@@ -1011,8 +1087,14 @@ public class TideView extends View implements SensorEventListener {
             m[TideGLView.M_BBOX + 2] = x1 + dp(4);
             m[TideGLView.M_BBOX + 3] = y1 + dp(4);
             m[TideGLView.M_DP] = dp(1);
+            m[TideGLView.M_SLOPE] = slope;
+            m[TideGLView.M_IDLE] = idle;
         }
         gl.commit();
+        if (backdrop != null && !backdropPosted && SystemClock.uptimeMillis() - backdropTime >= BACKDROP_INTERVAL) {
+            backdropPosted = true;
+            post(captureBackdrop);
+        }
     }
 
     private float colBX, colBY, colRB;

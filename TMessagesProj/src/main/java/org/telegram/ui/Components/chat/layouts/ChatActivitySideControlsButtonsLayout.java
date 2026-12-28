@@ -120,6 +120,17 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
         holder.visibilityAnimator.setValue(show, animated);
     }
 
+    private org.telegram.ui.Components.chat.buttons.TideView.Backdrop tideBackdrop;
+
+    /** What the Tide glass refracts; applied to the page-down button whenever it is created. */
+    public void setTideBackdrop(org.telegram.ui.Components.chat.buttons.TideView.Backdrop backdrop) {
+        tideBackdrop = backdrop;
+        final ButtonHolder holder = buttonHolders[BUTTON_PAGE_DOWN];
+        if (holder != null) {
+            holder.button.setTideBackdrop(backdrop);
+        }
+    }
+
     public void setButtonCount(final int buttonId, int count, boolean animated) {
         getOrCreatePendingState(buttonId).count = count;
         final ButtonHolder holder = buttonHolders[buttonId];
@@ -267,6 +278,7 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
             if (buttonId == BUTTON_PAGE_DOWN) {
                 button.reverseCounter();
                 button.enableTide();
+                button.setTideBackdrop(tideBackdrop);
             }
 
             addView(button, LayoutHelper.createFrame(size, size + 8, gravity));

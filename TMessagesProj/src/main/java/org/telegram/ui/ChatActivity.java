@@ -7202,6 +7202,7 @@ public class ChatActivity extends BaseFragment implements
         sideControlsButtonsLayout = new ChatActivitySideControlsButtonsLayout(context, resourceProvider, blurredBackgroundColorProvider, glassBackgroundDrawableFactory);
         sideControlsButtonsLayout.setOnClickListener(this::onSideControlButtonOnClick);
         sideControlsButtonsLayout.setOnLongClickListener(this::onSideControlButtonOnLongClick);
+        sideControlsButtonsLayout.setTideBackdrop(this::drawTideBackdrop);
         {
             final int indexToAdd = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;
             contentView.addView(sideControlsButtonsLayout, indexToAdd, LayoutHelper.createFrame(70, 300, Gravity.RIGHT | Gravity.BOTTOM));
@@ -46937,6 +46938,34 @@ public class ChatActivity extends BaseFragment implements
         for (View v: glassAttachedViews) {
             v.invalidate();
         }
+    }
+
+    private final int[] tideTargetPos = new int[2];
+    private final int[] tideSourcePos = new int[2];
+
+    /** Wallpaper and messages behind the Tide glass, drawn in the glass view's coordinates for refraction. */
+    private void drawTideBackdrop(Canvas canvas, View target) {
+        canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        target.getLocationInWindow(tideTargetPos);
+        final View wallpaper = contentView == null ? null : contentView.backgroundView;
+        if (wallpaper != null) {
+            drawTideLayer(canvas, wallpaper);
+        }
+        if (chatListView != null) {
+            drawTideLayer(canvas, chatListView);
+        }
+    }
+
+    private void drawTideLayer(Canvas canvas, View view) {
+        view.getLocationInWindow(tideSourcePos);
+        canvas.save();
+        canvas.translate(tideSourcePos[0] - tideTargetPos[0], tideSourcePos[1] - tideTargetPos[1]);
+        try {
+            view.draw(canvas);
+        } catch (Throwable t) {
+            FileLog.e(t);
+        }
+        canvas.restore();
     }
 
     private void onSideControlButtonOnClick(int buttonId, View v) {
