@@ -131,6 +131,13 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
         }
     }
 
+    public void absorbIntoTide(int windowX, int windowY) {
+        final ButtonHolder holder = buttonHolders[BUTTON_PAGE_DOWN];
+        if (holder != null) {
+            holder.button.absorbIntoTide(windowX, windowY);
+        }
+    }
+
     public void setButtonCount(final int buttonId, int count, boolean animated) {
         getOrCreatePendingState(buttonId).count = count;
         final ButtonHolder holder = buttonHolders[buttonId];

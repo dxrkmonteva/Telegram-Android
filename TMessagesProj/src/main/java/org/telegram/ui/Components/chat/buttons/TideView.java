@@ -120,7 +120,7 @@ public class TideView extends View implements SensorEventListener {
     private float flyTime;
     private int lastTickBand;
 
-    // particles: 0 = falls into the glass (message), 1 = free spray, 2 = entry drop
+    // particles: 0 = falls into the glass (message), 1 = free spray, 2 = entry drop, 3 = returning thread (plife = delay)
     private final float[] px = new float[MAX_P];
     private final float[] py = new float[MAX_P];
     private final float[] pvx = new float[MAX_P];
@@ -330,6 +330,29 @@ public class TideView extends View implements SensorEventListener {
 
     public boolean isPulling() {
         return pulling;
+    }
+
+    /** A stream of water flows from a point of the window back into the glass (return along a reply thread). */
+    public void absorb(int windowX, int windowY) {
+        if (R <= 0 || getWidth() <= 0) {
+            return;
+        }
+        int[] pos = new int[2];
+        getLocationInWindow(pos);
+        float x = Math.max(dp(10), Math.min(getWidth() - dp(10), windowX - pos[0]));
+        float y = Math.max(dp(14), Math.min(cy - R, windowY - pos[1]));
+        float side = x < cx ? -1f : 1f;
+        for (int k = 0; k < 28 && pCount < MAX_P; k++) {
+            int i = pCount++;
+            px[i] = x + (rnd() - 0.5f) * dp(6);
+            py[i] = y + (rnd() - 0.5f) * dp(6);
+            pvx[i] = side * dp(260);
+            pvy[i] = -dp(60);
+            pr[i] = dp(5.2f) - dp(0.1f) * k + rnd() * dp(0.8f);
+            plife[i] = 0.12f + k * 0.022f;
+            ptype[i] = 3;
+        }
+        invalidate();
     }
 
     public void splash(float strength) {
@@ -722,6 +745,38 @@ public class TideView extends View implements SensorEventListener {
         // particles
         float g = dp(1900);
         for (int i = pCount - 1; i >= 0; i--) {
+            if (ptype[i] == 3) {
+                alive = true;
+                if (plife[i] > 0) {
+                    plife[i] -= dt;
+                    continue;
+                }
+                float ty = surfaceCenterY();
+                pvx[i] += (80f * (cx - px[i]) - 13f * pvx[i]) * dt;
+                pvy[i] += (80f * (ty - py[i]) - 13f * pvy[i]) * dt;
+                px[i] += pvx[i] * dt;
+                py[i] += pvy[i] * dt;
+                if (Math.abs(px[i] - cx) < R * 0.6f && py[i] > ty - dp(5)) {
+                    for (int k2 = 0; k2 <= N; k2++) {
+                        v[k2] += dp(14) * (1f - Math.abs(2f * k2 / N - 1f));
+                    }
+                    levelVel += 0.012f;
+                    glint = Math.max(glint, 0.5f);
+                    removeParticle(i);
+                    boolean last = true;
+                    for (int j = 0; j < pCount; j++) {
+                        if (ptype[j] == 3) {
+                            last = false;
+                            break;
+                        }
+                    }
+                    if (last) {
+                        ringT = 0f;
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    }
+                }
+                continue;
+            }
             pvy[i] += g * dt;
             px[i] += pvx[i] * dt;
             py[i] += pvy[i] * dt;
@@ -978,7 +1033,7 @@ public class TideView extends View implements SensorEventListener {
 
         // 6. droplets as small teardrops stretched along their velocity
         for (int i = 0; i < pCount; i++) {
-            float a = ptype[i] == 1 ? Math.max(0f, Math.min(1f, plife[i] * 1.6f)) : 1f;
+            float a = ptype[i] == 1 ? Math.max(0f, Math.min(1f, plife[i] * 1.6f)) : ptype[i] == 3 && plife[i] > 0 ? 0f : 1f;
             float sp = (float) Math.sqrt(pvx[i] * pvx[i] + pvy[i] * pvy[i]);
             float stretch = 1f + Math.min(1.1f, sp / dp(1600));
             float ang = (float) Math.toDegrees(Math.atan2(pvy[i], pvx[i])) - 90f;
@@ -1046,7 +1101,7 @@ public class TideView extends View implements SensorEventListener {
             gl.cn = cnt;
             gl.pn = pCount;
             for (int i = 0; i < pCount; i++) {
-                float a = ptype[i] == 1 ? Math.max(0.15f, Math.min(1f, plife[i] * 1.6f)) : 1f;
+                float a = ptype[i] == 1 ? Math.max(0.15f, Math.min(1f, plife[i] * 1.6f)) : ptype[i] == 3 && plife[i] > 0 ? 0f : 1f;
                 gl.pp[i * 3] = px[i];
                 gl.pp[i * 3 + 1] = py[i];
                 gl.pp[i * 3 + 2] = pr[i] * a;
