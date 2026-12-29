@@ -8,7 +8,8 @@ A button in a chat that explains what is going on in it, using your own Gemini A
 - Result: summary and sections; tap an item to jump to its source message. Ask follow-up questions.
 - One analysis per chat at a time. Results are stored on the phone and reused; long chats are split
   into blocks so unchanged parts are not sent again.
-- Text only for now. Not available in secret chats or chats that forbid saving content.
+- Voice messages are transcribed (once, cached); photos and files are not read yet.
+- Long press a chat in the list to analyse it without opening; results can be shared. Not available in secret chats or chats that forbid saving content.
 
 Message texts are sent to Google Gemini only when you start an analysis or ask a question.
 On the free Gemini tier Google may use them to improve its products.

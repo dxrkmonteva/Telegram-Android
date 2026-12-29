@@ -35,6 +35,7 @@ public class WthihController {
         long topicId();
         Theme.ResourcesProvider resources();
         void scrollTo(int messageId);
+        void share(String text);
         /** Bottom edge, in the content view's coordinates, that the button must stay above. */
         int bottomLimit();
         int topLimit();
@@ -79,7 +80,18 @@ public class WthihController {
         WthihEngine.Job job = WthihEngine.running(chatKey());
         if (job != null) {
             job.listener = listener(null);
-            button.setBusy(true);
+            busy(true);
+        }
+    }
+
+    /** Used without a floating button, from the chat list. */
+    public void showActions() {
+        showMenu();
+    }
+
+    private void busy(boolean value) {
+        if (button != null) {
+            button.setBusy(value);
         }
     }
 
@@ -116,7 +128,7 @@ public class WthihController {
 
     private void onTap() {
         if (button.isReady() && waitingReport != null) {
-            button.setBusy(false);
+            busy(false);
             openSheet().showReport(waitingReport, waitingFromCache);
             waitingReport = null;
             return;
@@ -230,7 +242,7 @@ public class WthihController {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(AndroidUtilities.dp(22), 0, AndroidUtilities.dp(22), 0);
         TextView info = new TextView(context);
-        info.setText("Ключ хранится только на этом телефоне. Для разбора тексты сообщений отправляются в Google Gemini; "
+        info.setText("Ключ хранится только на этом телефоне. Для разбора тексты сообщений и голосовые отправляются в Google Gemini; "
                 + "на бесплатном тарифе Google может использовать их для улучшения своих моделей, и их могут видеть проверяющие.");
         info.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         info.setTextColor(Theme.getColor(Theme.key_dialogTextGray3, chat.resources()));
@@ -240,6 +252,8 @@ public class WthihController {
         layout.addView(key);
         EditText model = field(context, WthihStore.DEFAULT_MODEL, WthihStore.model());
         layout.addView(model);
+        CheckBox voices = checkBox(context, "Расшифровывать голосовые", WthihStore.voices());
+        layout.addView(voices);
         CheckBox bold = checkBox(context, "Дерзкий тон", WthihStore.bold());
         layout.addView(bold);
         CheckBox swearing = checkBox(context, "С матом", WthihStore.swearing());
@@ -251,6 +265,7 @@ public class WthihController {
             WthihStore.prefs().edit()
                     .putString("key", key.getText().toString().trim())
                     .putString("model", model.getText().toString().trim())
+                    .putBoolean("voices", voices.isChecked())
                     .putBoolean("bold", bold.isChecked())
                     .putBoolean("swearing", swearing.isChecked())
                     .apply();
@@ -300,7 +315,7 @@ public class WthihController {
         }
         lastRange = range;
         openSheet().showProgress("Загружаю сообщения…");
-        button.setBusy(true);
+        busy(true);
         WthihEngine.start(chat.account(), chat.dialogId(), chat.topicId(), range, force, listener(range));
     }
 
@@ -325,7 +340,7 @@ public class WthihController {
                 builder.setPositiveButton("Разобрать", (d, w) -> proceed.run());
                 builder.setNegativeButton("Отмена", (d, w) -> {
                     stop.run();
-                    button.setBusy(false);
+                    busy(false);
                     if (sheet != null) {
                         sheet.sheet.dismiss();
                     }
@@ -338,9 +353,9 @@ public class WthihController {
 
             @Override
             public void onReport(JSONObject report, boolean fromCache) {
-                if (sheet != null && sheet.sheet.isShowing()) {
-                    button.setBusy(false);
-                    sheet.showReport(report, fromCache);
+                if (button == null || sheet != null && sheet.sheet.isShowing()) {
+                    busy(false);
+                    openSheet().showReport(report, fromCache);
                 } else {
                     // The sheet was closed while waiting: do not pop up over the chat.
                     waitingReport = report;
@@ -351,7 +366,7 @@ public class WthihController {
 
             @Override
             public void onError(String message) {
-                button.setBusy(false);
+                busy(false);
                 if (sheet == null || !sheet.sheet.isShowing()) {
                     openSheet();
                 }
@@ -378,7 +393,7 @@ public class WthihController {
                 if (job != null) {
                     job.cancel();
                 }
-                button.setBusy(false);
+                busy(false);
             }
 
             @Override
@@ -393,6 +408,12 @@ public class WthihController {
                 if (range != null) {
                     start(range, force);
                 }
+            }
+
+            @Override
+            public void share(String text) {
+                created[0].sheet.dismiss();
+                chat.share(text);
             }
 
             @Override

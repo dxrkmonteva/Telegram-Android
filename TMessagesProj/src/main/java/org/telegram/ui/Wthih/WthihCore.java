@@ -34,6 +34,11 @@ public final class WthihCore {
         public boolean mentionsMe;
         public final List<String> links = new ArrayList<>();
         public String fileName;
+        /** Set for voice messages: the Telegram document and its message, for downloading. */
+        public Object voice;
+        public Object source;
+        public long voiceId;
+        public long voiceSize;
     }
 
     /** Section keys in display order, with their titles. */
@@ -83,6 +88,43 @@ public final class WthihCore {
             blocks.add(current);
         }
         return blocks;
+    }
+
+    static final String NOT_TRANSCRIBED = ", не расшифровано]";
+    static final int VOICES_PER_REQUEST = 10;
+    /** Raw audio per request: base64 adds a third and the whole request must stay under 20 MB. */
+    static final long VOICE_BYTES_PER_REQUEST = 12L * 1024 * 1024;
+
+    public static void applyVoice(Msg m, String transcript) {
+        String value = transcript.trim().isEmpty() ? "(неразборчиво)" : transcript.trim();
+        m.text = m.text.replace(NOT_TRANSCRIBED, "] " + value);
+    }
+
+    public static boolean needsTranscript(Msg m) {
+        return m.voiceId != 0 && m.voiceSize <= VOICE_BYTES_PER_REQUEST && m.text.contains(NOT_TRANSCRIBED);
+    }
+
+    /** Groups voice messages so that each group fits one request. */
+    public static List<List<Msg>> voiceBatches(List<Msg> messages) {
+        List<List<Msg>> batches = new ArrayList<>();
+        List<Msg> current = new ArrayList<>();
+        long bytes = 0;
+        for (Msg m : messages) {
+            if (!needsTranscript(m)) {
+                continue;
+            }
+            if (!current.isEmpty() && (current.size() >= VOICES_PER_REQUEST || bytes + m.voiceSize > VOICE_BYTES_PER_REQUEST)) {
+                batches.add(current);
+                current = new ArrayList<>();
+                bytes = 0;
+            }
+            current.add(m);
+            bytes += m.voiceSize;
+        }
+        if (!current.isEmpty()) {
+            batches.add(current);
+        }
+        return batches;
     }
 
     static String line(Msg m) {

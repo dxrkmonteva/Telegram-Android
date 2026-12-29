@@ -45,6 +45,24 @@ final class WthihStore {
         return prefs().getBoolean("swearing", false);
     }
 
+    static boolean voices() {
+        return prefs().getBoolean("voices", true);
+    }
+
+    /** A transcript never changes, so a voice message is sent to the model only once. */
+    static String transcript(long voiceId) {
+        JSONObject saved = read(new File(new File(root(), "voices"), voiceId + ".json"));
+        return saved == null ? null : saved.optString("text");
+    }
+
+    static void saveTranscript(long voiceId, String text) {
+        try {
+            write(new File(new File(root(), "voices"), voiceId + ".json"), new JSONObject().put("text", text));
+        } catch (org.json.JSONException e) {
+            FileLog.e(e);
+        }
+    }
+
     static String style() {
         return WthihCore.style(bold(), swearing());
     }

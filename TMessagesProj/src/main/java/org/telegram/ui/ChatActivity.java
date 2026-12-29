@@ -18825,7 +18825,7 @@ public class ChatActivity extends BaseFragment implements
     };
 
     private boolean isWthihAllowed() {
-        return chatMode == 0 && currentEncryptedChat == null && !isReport() && !isInPreviewMode() && !isPeerNoForwards();
+        return chatMode == 0 && currentEncryptedChat == null && !isReport() && !isPeerNoForwards();
     }
 
     private void attachWthih() {
@@ -18892,8 +18892,13 @@ public class ChatActivity extends BaseFragment implements
             }
 
             @Override
+            public void share(String text) {
+                showDialog(new org.telegram.ui.Components.ShareAlert(getParentActivity(), null, text, false, null, false, themeDelegate));
+            }
+
+            @Override
             public boolean hidden() {
-                return actionBar.isActionModeShowed() || !isWthihAllowed();
+                return actionBar.isActionModeShowed() || isInPreviewMode() || !isWthihAllowed();
             }
         }, wthihReadMaxId);
         final int index = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;

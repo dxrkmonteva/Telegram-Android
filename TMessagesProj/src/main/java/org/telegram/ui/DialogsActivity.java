@@ -8453,6 +8453,70 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return null;
     }
 
+    /** Analyses a chat straight from the list, so its messages stay unread. */
+    private void analyzeChat(long dialogId) {
+        final TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
+        final int readMaxId = dialog != null && dialog.unread_count > 0 ? dialog.read_inbox_max_id : 0;
+        new org.telegram.ui.Wthih.WthihController(new org.telegram.ui.Wthih.WthihController.Chat() {
+            @Override
+            public Context context() {
+                return getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext;
+            }
+
+            @Override
+            public int account() {
+                return currentAccount;
+            }
+
+            @Override
+            public long dialogId() {
+                return dialogId;
+            }
+
+            @Override
+            public long topicId() {
+                return 0;
+            }
+
+            @Override
+            public Theme.ResourcesProvider resources() {
+                return getResourceProvider();
+            }
+
+            @Override
+            public void scrollTo(int messageId) {
+                Bundle args = new Bundle();
+                if (DialogObject.isUserDialog(dialogId)) {
+                    args.putLong("user_id", dialogId);
+                } else {
+                    args.putLong("chat_id", -dialogId);
+                }
+                args.putInt("message_id", messageId);
+                presentFragment(new ChatActivity(args));
+            }
+
+            @Override
+            public void share(String text) {
+                showDialog(new org.telegram.ui.Components.ShareAlert(getParentActivity(), null, text, false, null, false, getResourceProvider()));
+            }
+
+            @Override
+            public int topLimit() {
+                return 0;
+            }
+
+            @Override
+            public int bottomLimit() {
+                return 0;
+            }
+
+            @Override
+            public boolean hidden() {
+                return true;
+            }
+        }, readMaxId).showActions();
+    }
+
     public boolean showChatPreview(DialogCell cell) {
         final boolean isCommunityCell = cell.isDialogCommunity();
         if (isCommunityCell) {
@@ -8789,6 +8853,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 finishPreviewFragment();
             });
             previewMenu[0].addView(muteItem);
+        }
+
+        if (!isCommunityCell && !getMessagesController().isPeerNoForwards(dialogId)) {
+            ActionBarMenuSubItem wthihItem = new ActionBarMenuSubItem(getParentActivity(), false, false);
+            wthihItem.setTextAndIcon("What the hell is here?", R.drawable.msg_info);
+            wthihItem.setMinimumWidth(160);
+            wthihItem.setOnClickListener(e -> {
+                finishPreviewFragment();
+                analyzeChat(dialogId);
+            });
+            previewMenu[0].addView(wthihItem);
         }
 
         if (!isCommunityCell) {

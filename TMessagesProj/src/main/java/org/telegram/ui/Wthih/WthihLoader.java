@@ -79,6 +79,12 @@ final class WthihLoader {
                 if (m == null) {
                     continue;
                 }
+                if (m.voiceId != 0) {
+                    String transcript = WthihStore.transcript(m.voiceId);
+                    if (transcript != null) {
+                        WthihCore.applyVoice(m, transcript);
+                    }
+                }
                 result.messages.add(m);
                 if (result.messages.size() >= max) {
                     result.truncated = range.maxCount == 0;
@@ -177,6 +183,7 @@ final class WthihLoader {
                 m.mentionsMe = !m.out;
             }
         }
+        m.source = message;
         m.text = describeMedia(message.media, text, m);
         return m.text.isEmpty() ? null : m;
     }
@@ -206,7 +213,10 @@ final class WthihLoader {
                     kind = "[гиф]";
                     named = false;
                 } else if (a instanceof TLRPC.TL_documentAttributeAudio && a.voice) {
-                    kind = "[голосовое, " + (int) a.duration + " с, не расшифровано]";
+                    kind = "[голосовое, " + (int) a.duration + " с" + WthihCore.NOT_TRANSCRIBED;
+                    m.voice = media.document;
+                    m.voiceId = media.document.id;
+                    m.voiceSize = media.document.size;
                     named = false;
                 } else if (a instanceof TLRPC.TL_documentAttributeVideo) {
                     kind = a.round_message ? "[видеосообщение]" : "[видео]";

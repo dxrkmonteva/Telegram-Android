@@ -32,6 +32,7 @@ class WthihSheet {
         void cancel();
         void refresh(boolean force);
         void delete(JSONObject report);
+        void share(String text);
         void ask(JSONObject report, String question, WthihEngine.Answer callback);
     }
 
@@ -176,6 +177,8 @@ class WthihSheet {
         if (!report.optString("note").isEmpty()) {
             textIn(card, "⚠ " + report.optString("note"), 14, Theme.key_dialogTextGray3, false);
         }
+
+        button("Поделиться итогом", () -> actions.share(TITLE + "\n\n" + report.optString("summary")));
 
         JSONObject sources = saved.optJSONObject("sources");
         for (String[] section : WthihCore.SECTIONS) {

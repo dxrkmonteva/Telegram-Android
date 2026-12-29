@@ -26,8 +26,11 @@ final class WthihGemini {
 
     /** Returns the model's text. With a schema the text is JSON of that shape. */
     String generate(String key, String model, String prompt, JSONObject schema) throws Exception {
-        JSONObject body = new JSONObject().put("contents", new JSONArray().put(new JSONObject()
-                .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))));
+        return generate(key, model, new JSONArray().put(new JSONObject().put("text", prompt)), schema);
+    }
+
+    String generate(String key, String model, JSONArray parts, JSONObject schema) throws Exception {
+        JSONObject body = new JSONObject().put("contents", new JSONArray().put(new JSONObject().put("parts", parts)));
         if (schema != null) {
             body.put("generationConfig", new JSONObject()
                     .put("responseMimeType", "application/json")

@@ -73,7 +73,8 @@ final class WthihEngine {
         final String key = WthihStore.apiKey();
         final String model = WthihStore.model();
         final String style = WthihStore.style();
-        executor.execute(() -> run(job, account, dialogId, topicId, range, force, key, model, style));
+        final boolean voices = WthihStore.voices();
+        executor.execute(() -> run(job, account, dialogId, topicId, range, force, key, model, style, voices));
         return job;
     }
 
@@ -103,13 +104,31 @@ final class WthihEngine {
         });
     }
 
-    private static void run(Job job, int account, long dialogId, long topicId, WthihRange range, boolean force, String key, String model, String style) {
+    private static void run(Job job, int account, long dialogId, long topicId, WthihRange range, boolean force, String key, String model, String style, boolean voices) {
         try {
             WthihLoader.Result loaded = WthihLoader.load(account, dialogId, topicId, range, job.cancelled);
             List<WthihCore.Msg> messages = loaded.messages;
             if (messages.isEmpty()) {
                 finish(job, () -> job.listener.onError("В этом диапазоне нет сообщений."));
                 return;
+            }
+            List<List<WthihCore.Msg>> voiceBatches = voices ? WthihCore.voiceBatches(messages) : new ArrayList<>();
+            boolean confirmed = false;
+            if (!voiceBatches.isEmpty()) {
+                // Ask before transcribing; the number of text requests is an estimate until the words are known.
+                int blockCount = WthihCore.split(messages).size();
+                int expected = voiceBatches.size() + blockCount + (blockCount > 1 ? 1 : 0);
+                if (expected > CONFIRM_REQUESTS) {
+                    if (!confirm(job, messages.size(), expected)) {
+                        return;
+                    }
+                    confirmed = true;
+                }
+                for (int i = 0; i < voiceBatches.size(); i++) {
+                    checkCancelled(job);
+                    status(job, "Слушаю голосовые: " + (i + 1) + " из " + voiceBatches.size() + "…");
+                    WthihVoice.transcribe(account, job.gemini, key, model, voiceBatches.get(i), job.cancelled);
+                }
             }
             String transcript = WthihCore.transcript(messages);
             String reportKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + style + transcript);
@@ -132,7 +151,7 @@ final class WthihEngine {
                 }
             }
             int requests = missing + (blocks.size() > 1 ? 1 : 0);
-            if (requests > CONFIRM_REQUESTS && !confirm(job, messages.size(), requests)) {
+            if (!confirmed && requests > CONFIRM_REQUESTS && !confirm(job, messages.size(), requests)) {
                 return;
             }
 
