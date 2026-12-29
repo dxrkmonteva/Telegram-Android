@@ -29,15 +29,15 @@ class WthihButton extends View {
     /** 0: fully shown; 1: idle, faded and partly behind the edge. */
     private float peek;
     private ValueAnimator peekAnimator;
+    private boolean dragging;
+    private boolean longPressed;
+    private float downX, downY, startX, startY;
+    private int minY, maxY;
     private final Runnable rest = () -> {
         if (!busy && !ready && !dragging) {
             animatePeek(1f);
         }
     };
-    private boolean dragging;
-    private boolean longPressed;
-    private float downX, downY, startX, startY;
-    private int minY, maxY;
 
     WthihButton(Context context, Theme.ResourcesProvider resourcesProvider, Runnable onTap, Runnable onLongTap) {
         super(context);
