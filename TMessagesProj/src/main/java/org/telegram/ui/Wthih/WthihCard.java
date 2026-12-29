@@ -23,6 +23,8 @@ final class WthihCard {
 
     private static final int INK = 0xff231b14;
     private static final int RED = 0xffc1121f;
+    /** The medical card's footer (temperature and doctor's stamp) starts below this line. */
+    private static final int FIELDS_BOTTOM = 1200;
 
     private final Bitmap bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
     private final Canvas canvas = new Canvas(bitmap);
@@ -163,7 +165,7 @@ final class WthihCard {
         canvas.rotate(-2, 440, 1190);
         box(98, 1070, 808, 1334, 0x40000000, 2);
         box(90, 1060, 800, 1324, 0xffffe66d, 2);
-        text(card.optString("headline"), 120, 1085, 650, 215, 74, INK, hand, true);
+        text(card.optString("headline"), 120, 1085, 650, 190, 74, INK, hand, true);
         canvas.restore();
 
         stamp("БАРДАК " + chaos + "/10", 815, 1345, -11);
@@ -174,6 +176,13 @@ final class WthihCard {
         WthihCard c = new WthihCard();
         c.drawMedical(report, patient, count);
         return c.bitmap;
+    }
+
+    private float measure(String value, int width, float size) {
+        TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        p.setTypeface(hand);
+        p.setTextSize(size);
+        return new StaticLayout(value, p, width, Layout.Alignment.ALIGN_NORMAL, 1f, 0, false).getHeight();
     }
 
     private float field(String label, String value, float y, float maxHeight, float size, int color) {
@@ -196,12 +205,30 @@ final class WthihCard {
         text("Поликлиника «What the hell is here?»", 80, 74, 920, 40, 28, 0xff6b7c8c, mono, true);
         text("МЕДИЦИНСКАЯ КАРТА ЧАТА", 60, 122, 960, 74, 54, INK, mono, true);
 
+        String[] labels = {"ПАЦИЕНТ", "ЖАЛОБЫ", "АНАМНЕЗ", "ДИАГНОЗ", "НАЗНАЧЕНИЕ"};
+        String[] values = {patient + " · сообщений: " + count, card.optString("complaints"),
+                report.optString("summary"), card.optString("diagnosis"), card.optString("prescription")};
+        float[] sizes = {54, 48, 48, 62, 48};
+        int[] colors = {blue, blue, blue, RED, blue};
+
+        // All five fields share one scale, so that together they end above the footer with the stamp.
+        float room = FIELDS_BOTTOM - 222 - 4 * 66 - 46;
+        float scale = 1f;
+        while (scale > 0.5f) {
+            float total = 0;
+            for (int i = 0; i < values.length; i++) {
+                total += measure(values[i], 920, sizes[i] * scale);
+            }
+            if (total <= room) {
+                break;
+            }
+            scale -= 0.02f;
+        }
+
         float y = 222;
-        y = field("ПАЦИЕНТ", patient + " · сообщений: " + count, y, 70, 54, blue);
-        y = field("ЖАЛОБЫ", card.optString("complaints"), y, 150, 48, blue);
-        y = field("АНАМНЕЗ", report.optString("summary"), y, 390, 48, blue);
-        y = field("ДИАГНОЗ", card.optString("diagnosis"), y, 130, 62, RED);
-        field("НАЗНАЧЕНИЕ", card.optString("prescription"), y, Math.max(60, 1210 - y - 56), 48, blue);
+        for (int i = 0; i < values.length; i++) {
+            y = field(labels[i], values[i], y, Math.max(40, FIELDS_BOTTOM - y - 46), sizes[i] * scale, colors[i]);
+        }
 
         text("ТЕМПЕРАТУРА БАРДАКА " + chaos + "/10", 80, 1270, 640, 40, 28, INK, mono, false);
         for (int i = 0; i < 10; i++) {
@@ -211,12 +238,12 @@ final class WthihCard {
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(7);
         paint.setColor(0xc02a4fb0);
-        canvas.drawCircle(880, 1300, 104, paint);
+        canvas.drawCircle(890, 1318, 96, paint);
         paint.setStrokeWidth(3);
-        canvas.drawCircle(880, 1300, 84, paint);
+        canvas.drawCircle(890, 1318, 77, paint);
         canvas.save();
-        canvas.rotate(-14, 880, 1300);
-        text("ВРАЧ\nБАРДАКОЛОГ", 790, 1270, 180, 70, 24, 0xd02a4fb0, mono, true);
+        canvas.rotate(-14, 890, 1318);
+        text("ВРАЧ\nБАРДАКОЛОГ", 805, 1288, 170, 70, 22, 0xd02a4fb0, mono, true);
         canvas.restore();
     }
 }
