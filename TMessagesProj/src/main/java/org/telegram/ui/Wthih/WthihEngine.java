@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class WthihEngine {
 
     /** Above this many requests the user is asked before anything is sent. */
-    static final int CONFIRM_REQUESTS = 1;
+    static final int CONFIRM_REQUESTS = 3;
 
     interface Listener {
         void onStatus(String status);
