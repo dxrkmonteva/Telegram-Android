@@ -55,15 +55,24 @@ public class WthihController {
     public void attach(FrameLayout parent, int index) {
         button = new WthihButton(chat.context(), chat.resources(), this::onTap, this::showMenu);
         parent.addView(button, index, LayoutHelper.createFrame(52, 52, android.view.Gravity.LEFT | android.view.Gravity.TOP));
-        button.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+        final ViewTreeObserver.OnPreDrawListener follow = () -> {
+            int visibility = chat.hidden() ? View.GONE : View.VISIBLE;
+            if (button.getVisibility() != visibility) {
+                button.setVisibility(visibility);
+            }
+            button.place(chat.topLimit(), chat.bottomLimit() - button.getHeight() - AndroidUtilities.dp(8));
+            return true;
+        };
+        // Listen only while on screen, so closed chats do not keep being called.
+        button.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
-            public boolean onPreDraw() {
-                int visibility = chat.hidden() ? View.GONE : View.VISIBLE;
-                if (button.getVisibility() != visibility) {
-                    button.setVisibility(visibility);
-                }
-                button.place(chat.topLimit(), chat.bottomLimit() - button.getHeight() - AndroidUtilities.dp(8));
-                return true;
+            public void onViewAttachedToWindow(View v) {
+                v.getViewTreeObserver().addOnPreDrawListener(follow);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                v.getViewTreeObserver().removeOnPreDrawListener(follow);
             }
         });
         WthihEngine.Job job = WthihEngine.running(chatKey());
