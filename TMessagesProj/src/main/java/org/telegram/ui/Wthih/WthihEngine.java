@@ -194,6 +194,7 @@ final class WthihEngine {
                     .put("hash", WthihCore.sha256(transcript))
                     .put("report", report)
                     .put("local", local)
+                    .put("people", new JSONArray(WthihCore.people(messages)))
                     .put("sources", WthihCore.sources(messages, report, local));
             checkCancelled(job);
             WthihStore.saveReport(job.chatKey, result);

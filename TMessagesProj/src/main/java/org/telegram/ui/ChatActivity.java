@@ -18897,6 +18897,19 @@ public class ChatActivity extends BaseFragment implements
             }
 
             @Override
+            public void sendImage(String path, String caption) {
+                org.telegram.ui.Wthih.WthihShare.sendImage(ChatActivity.this, path, caption);
+            }
+
+            @Override
+            public String title() {
+                if (currentChat != null) {
+                    return currentChat.title;
+                }
+                return currentUser != null ? UserObject.getUserName(currentUser) : "Чат";
+            }
+
+            @Override
             public boolean hidden() {
                 return actionBar.isActionModeShowed() || isInPreviewMode() || !isWthihAllowed();
             }

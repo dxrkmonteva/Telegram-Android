@@ -32,7 +32,7 @@ class WthihSheet {
         void cancel();
         void refresh(boolean force);
         void delete(JSONObject report);
-        void share(String text);
+        void share(JSONObject report);
         void ask(JSONObject report, String question, WthihEngine.Answer callback);
     }
 
@@ -160,6 +160,7 @@ class WthihSheet {
         }
         text(TITLE, 20, Theme.key_dialogTextBlack, true);
         String info = saved.optString("label") + " · сообщений: " + saved.optInt("count")
+                + (report.has("chaos") ? " · бардак " + report.optInt("chaos") + "/10" : "")
                 + (fromCache ? " · сохранённый разбор от " + LocaleController.formatDateTime(saved.optLong("created") / 1000, false) : "");
         text(info, 13, Theme.key_dialogTextGray3, false);
         outdated = button("Переписка изменилась — обновить разбор", () -> actions.refresh(false));
@@ -178,7 +179,7 @@ class WthihSheet {
             textIn(card, "⚠ " + report.optString("note"), 14, Theme.key_dialogTextGray3, false);
         }
 
-        button("Поделиться итогом", () -> actions.share(TITLE + "\n\n" + report.optString("summary")));
+        button("Поделиться", () -> actions.share(saved));
 
         JSONObject sources = saved.optJSONObject("sources");
         for (String[] section : WthihCore.SECTIONS) {

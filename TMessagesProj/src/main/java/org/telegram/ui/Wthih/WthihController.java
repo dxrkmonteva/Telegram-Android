@@ -2,6 +2,7 @@ package org.telegram.ui.Wthih;
 
 import android.app.DatePickerDialog;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.View;
@@ -9,6 +10,7 @@ import android.view.ViewTreeObserver;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -16,11 +18,13 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
@@ -36,6 +40,8 @@ public class WthihController {
         Theme.ResourcesProvider resources();
         void scrollTo(int messageId);
         void share(String text);
+        void sendImage(String path, String caption);
+        String title();
         /** Bottom edge, in the content view's coordinates, that the button must stay above. */
         int bottomLimit();
         int topLimit();
@@ -117,6 +123,91 @@ public class WthihController {
         WthihRange range = WthihRange.between(fromId, messageId);
         fromId = 0;
         start(range, false);
+    }
+
+    private void showShare(JSONObject saved) {
+        Context context = chat.context();
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(AndroidUtilities.dp(22), 0, AndroidUtilities.dp(22), 0);
+        CheckBox hide = checkBox(context, "Скрыть имена", false);
+        layout.addView(hide);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context, chat.resources());
+        builder.setTitle("Поделиться");
+        builder.setView(layout);
+        final AlertDialog[] dialog = new AlertDialog[1];
+        String[] titles = {"Доска улик", "Медкарта чата", "Текстом"};
+        for (int i = 0; i < titles.length; i++) {
+            final int kind = i;
+            TextView item = new TextView(context);
+            item.setText(titles[i]);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+            item.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, chat.resources()));
+            item.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(13), 0, AndroidUtilities.dp(13));
+            item.setBackground(Theme.getSelectorDrawable(Theme.getColor(Theme.key_listSelector, chat.resources()), false));
+            item.setOnClickListener(v -> {
+                dialog[0].dismiss();
+                share(saved, kind, hide.isChecked());
+            });
+            layout.addView(item);
+        }
+        builder.setNegativeButton("Отмена", null);
+        dialog[0] = builder.create();
+        dialog[0].show();
+    }
+
+    private void share(JSONObject saved, int kind, boolean hideNames) {
+        try {
+            JSONObject report = saved.getJSONObject("report");
+            String patient = chat.title();
+            JSONArray people = saved.optJSONArray("people");
+            if (hideNames) {
+                if (people == null) {
+                    Toast.makeText(chat.context(), "Этот разбор старый: чтобы скрыть имена, разбери заново", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < people.length(); i++) {
+                    names.add(people.getString(i));
+                }
+                report = WthihCore.hideNames(report, names);
+                patient = "Чат без имени";
+            }
+            String caption = "What the hell is here?\n\n" + report.optString("summary");
+            if (kind == 2) {
+                chat.share(caption);
+                return;
+            }
+            if (!report.has("card")) {
+                Toast.makeText(chat.context(), "Для картинки нажми «Разобрать заново»", Toast.LENGTH_LONG).show();
+                return;
+            }
+            Bitmap bitmap = kind == 0
+                    ? WthihCard.board(report, saved.optInt("count"))
+                    : WthihCard.medical(report, patient, saved.optInt("count"));
+            preview(bitmap, caption);
+        } catch (Exception e) {
+            FileLog.e(e);
+            Toast.makeText(chat.context(), "Не получилось сделать картинку", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void preview(Bitmap bitmap, String caption) {
+        ImageView image = new ImageView(chat.context());
+        image.setAdjustViewBounds(true);
+        image.setMaxHeight((int) (AndroidUtilities.displaySize.y * 0.55f));
+        image.setImageBitmap(bitmap);
+        AlertDialog.Builder builder = new AlertDialog.Builder(chat.context(), chat.resources());
+        builder.setTitle("Проверь перед отправкой");
+        builder.setView(image);
+        builder.setPositiveButton("Отправить", (d, w) -> {
+            File file = WthihShare.save(bitmap);
+            if (file != null) {
+                chat.sendImage(file.getAbsolutePath(), caption);
+            }
+        });
+        builder.setNegativeButton("Отмена", null);
+        builder.show();
     }
 
     private String chatKey() {
@@ -411,9 +502,9 @@ public class WthihController {
             }
 
             @Override
-            public void share(String text) {
+            public void share(JSONObject report) {
                 created[0].sheet.dismiss();
-                chat.share(text);
+                showShare(report);
             }
 
             @Override

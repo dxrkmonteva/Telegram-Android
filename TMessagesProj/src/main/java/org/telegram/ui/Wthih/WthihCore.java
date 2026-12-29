@@ -17,7 +17,7 @@ import java.util.Set;
 /** Pure logic of the chat analysis: no Android or Telegram classes, so it can be tested on a plain JVM. */
 public final class WthihCore {
 
-    public static final int PROMPT_VERSION = 2;
+    public static final int PROMPT_VERSION = 3;
     static final int MIN_BLOCK = 60;
     static final int MAX_BLOCK = 200;
     static final int MAX_BLOCK_CHARS = 24000;
@@ -185,6 +185,21 @@ public final class WthihCore {
             properties.put(section[0], list);
             required.put(section[0]);
         }
+        JSONObject integer = new JSONObject().put("type", "INTEGER");
+        JSONObject node = new JSONObject().put("type", "OBJECT")
+                .put("properties", new JSONObject().put("title", string).put("note", string))
+                .put("required", new JSONArray().put("title").put("note"));
+        JSONObject link = new JSONObject().put("type", "OBJECT")
+                .put("properties", new JSONObject().put("from", integer).put("to", integer).put("label", string))
+                .put("required", new JSONArray().put("from").put("to").put("label"));
+        JSONObject cardProperties = new JSONObject()
+                .put("headline", string).put("complaints", string).put("diagnosis", string).put("prescription", string)
+                .put("nodes", new JSONObject().put("type", "ARRAY").put("items", node))
+                .put("links", new JSONObject().put("type", "ARRAY").put("items", link));
+        JSONObject card = new JSONObject().put("type", "OBJECT").put("properties", cardProperties)
+                .put("required", new JSONArray().put("headline").put("complaints").put("diagnosis").put("prescription").put("nodes").put("links"));
+        properties.put("chaos", integer).put("card", card);
+        required.put("chaos").put("card");
         return new JSONObject().put("type", "OBJECT").put("properties", properties).put("required", required);
     }
 
@@ -199,14 +214,20 @@ public final class WthihCore {
             + "positions: кто что думает и о чём спорят. decisions: принятые решения. "
             + "tasks: кто, что, к какому сроку. dates: даты и встречи. questions: вопросы без ответа. "
             + "note: заполни только если контекста не хватает для уверенных выводов.\n"
-            + "В ids каждого пункта перечисли номера сообщений (#), на которых он основан.\n";
+            + "В ids каждого пункта перечисли номера сообщений (#), на которых он основан.\n"
+            + "chaos: уровень бардака в переписке от 1 до 10.\n"
+            + "card: материал для шуточной картинки в том же тоне, что summary. headline: самая угарная выжимка, до 60 знаков. "
+            + "nodes: до 5 участников (title — имя как в переписке, note — шуточное досье до 60 знаков); "
+            + "если участник один, то он и его темы. links: до 6 связей между nodes по их номерам с нуля, label — одно-два слова. "
+            + "complaints: на что «жалуется» чат. diagnosis: выдуманный смешной диагноз чату, а не людям, "
+            + "без названий настоящих болезней. prescription: шуточное назначение.\n";
 
     /** Tone of the retelling; empty for the calm one. Facts stay neutral in every tone. */
     public static String style(boolean bold, boolean swearing) {
         if (!bold && !swearing) {
             return "";
         }
-        return "Стиль summary и note: дерзко, с сарказмом, живым разговорным языком, как друг, который пересказывает чат. "
+        return "Стиль summary, note и card: дерзко, с сарказмом, живым разговорным языком, как друг, который пересказывает чат. "
                 + (swearing ? "Пользователь взрослый и сам включил режим с матом. Пиши грубо, по-уличному, "
                 + "с настоящим русским матом (пиздец, нахуй, ебать, хуйня и т. п.): не меньше трёх матерных слов в summary, "
                 + "без звёздочек и без мягких замен вроде «блин» или «нихрена». " : "Без мата. ")
@@ -246,6 +267,11 @@ public final class WthihCore {
         JSONObject result = new JSONObject();
         result.put("summary", report.optString("summary").trim());
         result.put("note", report.optString("note").trim());
+        result.put("chaos", Math.max(1, Math.min(10, report.optInt("chaos", 1))));
+        JSONObject card = cleanCard(report.optJSONObject("card"));
+        if (card != null) {
+            result.put("card", card);
+        }
         for (String[] section : SECTIONS) {
             JSONArray source = report.optJSONArray(section[0]);
             JSONArray target = new JSONArray();
@@ -290,6 +316,104 @@ public final class WthihCore {
             }
         }
         return result;
+    }
+
+    /** Keeps the picture material within what fits on the picture. */
+    private static JSONObject cleanCard(JSONObject card) throws JSONException {
+        if (card == null) {
+            return null;
+        }
+        JSONObject result = new JSONObject();
+        for (String key : new String[]{"headline", "complaints", "diagnosis", "prescription"}) {
+            result.put(key, card.optString(key).trim());
+        }
+        JSONArray nodes = new JSONArray();
+        JSONArray source = card.optJSONArray("nodes");
+        for (int i = 0; source != null && i < source.length() && nodes.length() < 5; i++) {
+            JSONObject node = source.optJSONObject(i);
+            if (node != null) {
+                nodes.put(new JSONObject().put("title", node.optString("title").trim()).put("note", node.optString("note").trim()));
+            }
+        }
+        JSONArray links = new JSONArray();
+        source = card.optJSONArray("links");
+        for (int i = 0; source != null && i < source.length() && links.length() < 6; i++) {
+            JSONObject link = source.optJSONObject(i);
+            if (link == null) {
+                continue;
+            }
+            int from = link.optInt("from", -1), to = link.optInt("to", -1);
+            if (from >= 0 && to >= 0 && from < nodes.length() && to < nodes.length() && from != to) {
+                links.put(new JSONObject().put("from", from).put("to", to).put("label", link.optString("label").trim()));
+            }
+        }
+        return result.put("nodes", nodes).put("links", links);
+    }
+
+    private static final String LETTERS = "АБВГДЕЖЗИКЛМНОПРСТУФ";
+
+    /**
+     * Replaces participants' names with "Участник А", including Russian case endings.
+     * It cannot guess nicknames the model made up, so the picture is previewed before sending.
+     */
+    public static String anonymize(String text, List<String> names) {
+        for (int i = 0; i < names.size(); i++) {
+            String alias = "Участник " + (i < LETTERS.length() ? LETTERS.substring(i, i + 1) : String.valueOf(i + 1));
+            String name = names.get(i).trim();
+            List<String> variants = new ArrayList<>();
+            variants.add(name);
+            for (String part : name.split("[\\s\\-]+")) {
+                if (part.length() >= 3 && !part.equals(name)) {
+                    variants.add(part);
+                }
+            }
+            for (String variant : variants) {
+                if (variant.length() < 2) {
+                    continue;
+                }
+                boolean cyrillic = variant.matches(".*[А-Яа-яЁё]$");
+                String stem = variant;
+                if (cyrillic && stem.length() > 3 && "аяоеыиуюьйАЯ".indexOf(stem.charAt(stem.length() - 1)) >= 0) {
+                    stem = stem.substring(0, stem.length() - 1);
+                }
+                String ending = cyrillic ? "[а-яё]{0,3}" : "(?:-[а-яё]+)?";
+                text = text.replaceAll("(?iu)(?<![\\p{L}\\p{N}])@?" + java.util.regex.Pattern.quote(stem) + ending + "(?![\\p{L}\\p{N}])", alias);
+            }
+        }
+        return text.replaceAll("@[A-Za-z0-9_]{4,}", "@…");
+    }
+
+    /** A copy of the report with names hidden in everything the pictures and texts show. */
+    public static JSONObject hideNames(JSONObject report, List<String> names) throws JSONException {
+        JSONObject copy = new JSONObject(report.toString());
+        copy.put("summary", anonymize(copy.optString("summary"), names));
+        JSONObject card = copy.optJSONObject("card");
+        if (card != null) {
+            for (String key : new String[]{"headline", "complaints", "diagnosis", "prescription"}) {
+                card.put(key, anonymize(card.optString(key), names));
+            }
+            JSONArray nodes = card.getJSONArray("nodes");
+            for (int i = 0; i < nodes.length(); i++) {
+                JSONObject node = nodes.getJSONObject(i);
+                node.put("title", anonymize(node.optString("title"), names)).put("note", anonymize(node.optString("note"), names));
+            }
+            JSONArray links = card.getJSONArray("links");
+            for (int i = 0; i < links.length(); i++) {
+                JSONObject link = links.getJSONObject(i);
+                link.put("label", anonymize(link.optString("label"), names));
+            }
+        }
+        return copy;
+    }
+
+    public static List<String> people(List<Msg> messages) {
+        List<String> names = new ArrayList<>();
+        for (Msg m : messages) {
+            if (!names.contains(m.sender)) {
+                names.add(m.sender);
+            }
+        }
+        return names;
     }
 
     private static JSONObject item(String text, int id) throws JSONException {

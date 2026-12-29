@@ -8501,6 +8501,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
 
             @Override
+            public void sendImage(String path, String caption) {
+                org.telegram.ui.Wthih.WthihShare.sendImage(DialogsActivity.this, path, caption);
+            }
+
+            @Override
+            public String title() {
+                if (DialogObject.isUserDialog(dialogId)) {
+                    return UserObject.getUserName(getMessagesController().getUser(dialogId));
+                }
+                TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+                return chat != null ? chat.title : "Чат";
+            }
+
+            @Override
             public int topLimit() {
                 return 0;
             }
