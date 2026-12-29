@@ -7,6 +7,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -51,10 +52,14 @@ class WthihSheet {
         sheet.setAllowNestedScroll(true);
         content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(16));
+        content.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(16));
         NestedScrollView scroll = new NestedScrollView(context);
         scroll.addView(content);
-        sheet.setCustomView(scroll);
+        // A full-height sheet reaches the top of the screen: keep the text out from under the status bar.
+        FrameLayout frame = new FrameLayout(context);
+        frame.setPadding(0, AndroidUtilities.statusBarHeight, 0, 0);
+        frame.addView(scroll);
+        sheet.setCustomView(frame);
     }
 
     private int color(int key) {
