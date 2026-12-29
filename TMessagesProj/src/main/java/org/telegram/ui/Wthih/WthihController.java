@@ -6,6 +6,7 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -110,7 +111,16 @@ public class WthihController {
         return WthihEngine.chatKey(chat.account(), chat.dialogId(), chat.topicId());
     }
 
+    private JSONObject waitingReport;
+    private boolean waitingFromCache;
+
     private void onTap() {
+        if (button.isReady() && waitingReport != null) {
+            button.setBusy(false);
+            openSheet().showReport(waitingReport, waitingFromCache);
+            waitingReport = null;
+            return;
+        }
         WthihEngine.Job job = WthihEngine.running(chatKey());
         if (job != null) {
             openSheet().showProgress(job.status);
@@ -230,13 +240,19 @@ public class WthihController {
         layout.addView(key);
         EditText model = field(context, WthihStore.DEFAULT_MODEL, WthihStore.model());
         layout.addView(model);
+        CheckBox bold = checkBox(context, "Дерзкий тон", WthihStore.bold());
+        layout.addView(bold);
+        CheckBox swearing = checkBox(context, "С матом", WthihStore.swearing());
+        layout.addView(swearing);
         AlertDialog.Builder builder = new AlertDialog.Builder(context, chat.resources());
-        builder.setTitle("Настройки разбора");
+        builder.setTitle("What the hell is here?");
         builder.setView(layout);
         builder.setPositiveButton("Сохранить", (d, w) -> {
             WthihStore.prefs().edit()
                     .putString("key", key.getText().toString().trim())
                     .putString("model", model.getText().toString().trim())
+                    .putBoolean("bold", bold.isChecked())
+                    .putBoolean("swearing", swearing.isChecked())
                     .apply();
             if (then != null && !WthihStore.apiKey().isEmpty()) {
                 then.run();
@@ -248,6 +264,14 @@ public class WthihController {
             Toast.makeText(context, "Все разборы удалены", Toast.LENGTH_SHORT).show();
         });
         builder.show();
+    }
+
+    private CheckBox checkBox(Context context, String text, boolean checked) {
+        CheckBox box = new CheckBox(context);
+        box.setText(text);
+        box.setChecked(checked);
+        box.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, chat.resources()));
+        return box;
     }
 
     private EditText field(Context context, String hint, String value) {
@@ -314,11 +338,15 @@ public class WthihController {
 
             @Override
             public void onReport(JSONObject report, boolean fromCache) {
-                button.setBusy(false);
-                if (sheet == null || !sheet.sheet.isShowing()) {
-                    openSheet();
+                if (sheet != null && sheet.sheet.isShowing()) {
+                    button.setBusy(false);
+                    sheet.showReport(report, fromCache);
+                } else {
+                    // The sheet was closed while waiting: do not pop up over the chat.
+                    waitingReport = report;
+                    waitingFromCache = fromCache;
+                    button.setReady();
                 }
-                sheet.showReport(report, fromCache);
             }
 
             @Override

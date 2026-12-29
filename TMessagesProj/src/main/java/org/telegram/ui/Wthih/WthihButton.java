@@ -1,5 +1,6 @@
 package org.telegram.ui.Wthih;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -24,6 +25,15 @@ class WthihButton extends View {
     private final Runnable longPress;
     private Runnable onTap;
     private boolean busy;
+    private boolean ready;
+    /** 0: fully shown; 1: idle, faded and partly behind the edge. */
+    private float peek;
+    private ValueAnimator peekAnimator;
+    private final Runnable rest = () -> {
+        if (!busy && !ready && !dragging) {
+            animatePeek(1f);
+        }
+    };
     private boolean dragging;
     private boolean longPressed;
     private float downX, downY, startX, startY;
@@ -44,12 +54,53 @@ class WthihButton extends View {
         arc.setStyle(Paint.Style.STROKE);
         arc.setStrokeWidth(AndroidUtilities.dp(2.5f));
         arc.setStrokeCap(Paint.Cap.ROUND);
-        setContentDescription("Что тут происходит?");
+        setContentDescription("What the hell is here?");
     }
 
     void setBusy(boolean value) {
         busy = value;
+        ready = false;
+        wake();
         invalidate();
+    }
+
+    /** A result arrived while nobody was looking. */
+    void setReady() {
+        busy = false;
+        ready = true;
+        wake();
+        invalidate();
+    }
+
+    boolean isReady() {
+        return ready;
+    }
+
+    private void wake() {
+        removeCallbacks(rest);
+        animatePeek(0f);
+        postDelayed(rest, 3500);
+    }
+
+    private void animatePeek(float target) {
+        if (peekAnimator != null) {
+            peekAnimator.cancel();
+        }
+        peekAnimator = ValueAnimator.ofFloat(peek, target);
+        peekAnimator.addUpdateListener(a -> {
+            peek = (float) a.getAnimatedValue();
+            setAlpha(1f - 0.4f * peek);
+            // Moves on the next pre-draw, in place().
+            invalidate();
+        });
+        peekAnimator.setDuration(220);
+        peekAnimator.start();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        wake();
     }
 
     /** Vertical range, in parent coordinates relative to the laid out top, where the button may be. */
@@ -64,6 +115,7 @@ class WthihButton extends View {
         float fraction = WthihStore.prefs().getFloat("button_y", 0.6f);
         float x = right ? parent.getWidth() - getWidth() - AndroidUtilities.dp(8) : AndroidUtilities.dp(8);
         float y = minY + (maxY - minY) * fraction;
+        x += (right ? 1 : -1) * peek * (AndroidUtilities.dp(8) + getWidth() * 0.4f);
         if (getTranslationX() != x - getLeft()) {
             setTranslationX(x - getLeft());
         }
@@ -85,7 +137,12 @@ class WthihButton extends View {
         fill.setShadowLayer(AndroidUtilities.dp(3), 0, AndroidUtilities.dp(1), 0x40000000);
         canvas.drawCircle(c, c, c - AndroidUtilities.dp(3), fill);
         mark.setColor(Theme.getColor(Theme.key_chats_actionIcon, resourcesProvider));
-        canvas.drawText("?", c, c - (mark.ascent() + mark.descent()) / 2f, mark);
+        canvas.save();
+        if (busy) {
+            canvas.rotate((SystemClock.elapsedRealtime() % 1400) * 360f / 1400f, c, c);
+        }
+        canvas.drawText(ready ? "!" : "?!", c, c - (mark.ascent() + mark.descent()) / 2f, mark);
+        canvas.restore();
         if (busy) {
             arc.setColor(mark.getColor());
             float inset = AndroidUtilities.dp(8);
@@ -101,6 +158,12 @@ class WthihButton extends View {
             case MotionEvent.ACTION_DOWN:
                 downX = event.getRawX();
                 downY = event.getRawY();
+                removeCallbacks(rest);
+                if (peekAnimator != null) {
+                    peekAnimator.cancel();
+                }
+                peek = 0;
+                setAlpha(1f);
                 startX = getTranslationX();
                 startY = getTranslationY();
                 dragging = false;
@@ -134,10 +197,12 @@ class WthihButton extends View {
                     playSoundEffect(android.view.SoundEffectConstants.CLICK);
                     onTap.run();
                 }
+                postDelayed(rest, 3500);
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPress);
                 dragging = false;
+                postDelayed(rest, 3500);
                 return true;
         }
         return super.onTouchEvent(event);
@@ -146,6 +211,7 @@ class WthihButton extends View {
     @Override
     protected void onDetachedFromWindow() {
         removeCallbacks(longPress);
+        removeCallbacks(rest);
         super.onDetachedFromWindow();
     }
 }

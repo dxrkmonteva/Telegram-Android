@@ -37,6 +37,18 @@ final class WthihStore {
         return model.isEmpty() ? DEFAULT_MODEL : model;
     }
 
+    static boolean bold() {
+        return prefs().getBoolean("bold", true);
+    }
+
+    static boolean swearing() {
+        return prefs().getBoolean("swearing", false);
+    }
+
+    static String style() {
+        return WthihCore.style(bold(), swearing());
+    }
+
     private static File root() {
         return new File(ApplicationLoader.applicationContext.getFilesDir(), "wthih");
     }

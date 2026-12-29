@@ -2,6 +2,7 @@
 
 A button in a chat that explains what is going on in it, using your own Gemini API key.
 
+- Tones: calm, cheeky (default), optional swearing; facts stay neutral.
 - Tap: unread messages. Long press: last 100 or 500, today, a date range, saved results, settings.
 - Exact range: message menu → "Разобрать отсюда", then "Разобрать до сюда" on another message.
 - Result: summary and sections; tap an item to jump to its source message. Ask follow-up questions.

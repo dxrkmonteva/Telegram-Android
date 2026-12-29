@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class WthihEngine {
 
     /** Above this many requests the user is asked before anything is sent. */
-    static final int CONFIRM_REQUESTS = 3;
+    static final int CONFIRM_REQUESTS = 1;
 
     interface Listener {
         void onStatus(String status);
@@ -72,7 +72,8 @@ final class WthihEngine {
         jobs.put(chatKey, job);
         final String key = WthihStore.apiKey();
         final String model = WthihStore.model();
-        executor.execute(() -> run(job, account, dialogId, topicId, range, force, key, model));
+        final String style = WthihStore.style();
+        executor.execute(() -> run(job, account, dialogId, topicId, range, force, key, model, style));
         return job;
     }
 
@@ -102,7 +103,7 @@ final class WthihEngine {
         });
     }
 
-    private static void run(Job job, int account, long dialogId, long topicId, WthihRange range, boolean force, String key, String model) {
+    private static void run(Job job, int account, long dialogId, long topicId, WthihRange range, boolean force, String key, String model, String style) {
         try {
             WthihLoader.Result loaded = WthihLoader.load(account, dialogId, topicId, range, job.cancelled);
             List<WthihCore.Msg> messages = loaded.messages;
@@ -111,7 +112,7 @@ final class WthihEngine {
                 return;
             }
             String transcript = WthihCore.transcript(messages);
-            String reportKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + transcript);
+            String reportKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + style + transcript);
             JSONObject saved = WthihStore.report(job.chatKey, reportKey);
             if (saved != null && !force) {
                 finish(job, () -> job.listener.onReport(saved, true));
@@ -120,9 +121,11 @@ final class WthihEngine {
 
             List<List<WthihCore.Msg>> blocks = WthihCore.split(messages);
             List<String> blockKeys = new ArrayList<>();
+            // Only the final answer gets the tone, so changing it redoes one request, not every part.
+            String blockStyle = blocks.size() == 1 ? style : "";
             int missing = 0;
             for (List<WthihCore.Msg> block : blocks) {
-                String blockKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + WthihCore.transcript(block));
+                String blockKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + blockStyle + WthihCore.transcript(block));
                 blockKeys.add(blockKey);
                 if (WthihStore.block(blockKey) == null) {
                     missing++;
@@ -141,7 +144,7 @@ final class WthihEngine {
                 JSONObject part = force && blocks.size() == 1 ? null : WthihStore.block(blockKeys.get(i));
                 if (part == null) {
                     status(job, "Разбираю: запрос " + (++sent) + " из " + Math.max(requests, sent) + "…");
-                    String answer = job.gemini.generate(key, model, WthihCore.blockPrompt(WthihCore.transcript(blocks.get(i))), WthihCore.schema());
+                    String answer = job.gemini.generate(key, model, WthihCore.blockPrompt(WthihCore.transcript(blocks.get(i)), blockStyle), WthihCore.schema());
                     part = WthihCore.clean(new JSONObject(answer), blocks.get(i));
                     WthihStore.saveBlock(blockKeys.get(i), part);
                 }
@@ -150,16 +153,17 @@ final class WthihEngine {
             }
             if (blocks.size() > 1) {
                 checkCancelled(job);
-                String mergeKey = WthihCore.sha256("merge\n" + model + "\n" + blockKeys);
+                String mergeKey = WthihCore.sha256("merge\n" + model + "\n" + style + blockKeys);
                 report = force ? null : WthihStore.block(mergeKey);
                 if (report == null) {
                     status(job, "Собираю общий итог…");
-                    String answer = job.gemini.generate(key, model, WthihCore.mergePrompt(parts), WthihCore.schema());
+                    String answer = job.gemini.generate(key, model, WthihCore.mergePrompt(parts, style), WthihCore.schema());
                     report = WthihCore.clean(new JSONObject(answer), messages);
                     WthihStore.saveBlock(mergeKey, report);
                 }
             }
 
+            JSONObject local = WthihCore.localSections(messages);
             JSONArray rangeJson = new JSONArray().put(messages.get(0).id).put(messages.get(messages.size() - 1).id);
             JSONObject result = new JSONObject()
                     .put("key", reportKey)
@@ -170,7 +174,8 @@ final class WthihEngine {
                     .put("range", rangeJson)
                     .put("hash", WthihCore.sha256(transcript))
                     .put("report", report)
-                    .put("local", WthihCore.localSections(messages));
+                    .put("local", local)
+                    .put("sources", WthihCore.sources(messages, report, local));
             checkCancelled(job);
             WthihStore.saveReport(job.chatKey, result);
             finish(job, () -> job.listener.onReport(result, false));
@@ -232,7 +237,8 @@ final class WthihEngine {
         String chatKey = chatKey(account, dialogId, topicId);
         final String key = WthihStore.apiKey();
         final String model = WthihStore.model();
-        final String qa = question.trim().toLowerCase();
+        final String style = WthihStore.style();
+        final String qa = question.trim().toLowerCase() + (style.isEmpty() ? "" : "|" + WthihCore.sha256(style).substring(0, 8));
         JSONObject cache = saved.optJSONObject("qa");
         if (cache != null && cache.has(qa)) {
             callback.onAnswer(cache.optString(qa), true);
@@ -249,7 +255,7 @@ final class WthihEngine {
                     context = "Разбор всей переписки:\n" + saved.getJSONObject("report") + "\n\nПоследние сообщения:\n"
                             + context.substring(context.length() - 40000);
                 }
-                String answer = new WthihGemini().generate(key, model, WthihCore.questionPrompt(context, question), null);
+                String answer = new WthihGemini().generate(key, model, WthihCore.questionPrompt(context, question, style), null);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         JSONObject stored = saved.optJSONObject("qa");

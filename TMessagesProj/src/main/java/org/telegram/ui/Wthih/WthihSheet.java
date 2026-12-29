@@ -61,7 +61,21 @@ class WthihSheet {
         return Theme.getColor(key, resourcesProvider);
     }
 
+    private static final String TITLE = "What the hell is here?";
+    private static final String[] WAITING = {
+            "Читаю этот бардак…", "Выясняю, кто это начал…", "Отделяю дело от болтовни…",
+            "Ищу, договорились ли хоть о чём-то…", "Делаю умное лицо…"
+    };
+    private static final String[] WAITING_SWEARING = {
+            "Читаю этот пиздец…", "Выясняю, кто, блин, это начал…", "Отделяю дело от трёпа…",
+            "Ищу, договорились ли хоть о чём-то, мать их…"
+    };
+
     private TextView text(CharSequence value, int size, int colorKey, boolean bold) {
+        return textIn(content, value, size, colorKey, bold);
+    }
+
+    private TextView textIn(LinearLayout parent, CharSequence value, int size, int colorKey, boolean bold) {
         TextView view = new TextView(context);
         view.setText(value);
         view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
@@ -70,7 +84,7 @@ class WthihSheet {
             view.setTypeface(AndroidUtilities.bold());
         }
         view.setPadding(AndroidUtilities.dp(21), AndroidUtilities.dp(5), AndroidUtilities.dp(21), AndroidUtilities.dp(5));
-        content.addView(view, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        parent.addView(view, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         return view;
     }
 
@@ -84,12 +98,26 @@ class WthihSheet {
 
     void showProgress(String value) {
         content.removeAllViews();
-        text("Что тут происходит?", 20, Theme.key_dialogTextBlack, true);
+        text(TITLE, 20, Theme.key_dialogTextBlack, true);
         status = text(value, 15, Theme.key_dialogTextGray3, false);
+        if (!WthihStore.style().isEmpty()) {
+            waiting(text("", 16, Theme.key_dialogTextBlack, false), 0);
+        }
         button("Отменить", () -> {
             actions.cancel();
             sheet.dismiss();
         });
+    }
+
+    /** Changes the waiting line while it stays on screen. */
+    private void waiting(TextView view, int step) {
+        String[] lines = WthihStore.swearing() ? WAITING_SWEARING : WAITING;
+        view.setText(lines[step % lines.length]);
+        view.postDelayed(() -> {
+            if (view.getParent() != null) {
+                waiting(view, step + 1);
+            }
+        }, 2500);
     }
 
     void setStatus(String value) {
@@ -124,7 +152,7 @@ class WthihSheet {
             showError("Сохранённый разбор повреждён.");
             return;
         }
-        text("Что тут происходит?", 20, Theme.key_dialogTextBlack, true);
+        text(TITLE, 20, Theme.key_dialogTextBlack, true);
         String info = saved.optString("label") + " · сообщений: " + saved.optInt("count")
                 + (fromCache ? " · сохранённый разбор от " + LocaleController.formatDateTime(saved.optLong("created") / 1000, false) : "");
         text(info, 13, Theme.key_dialogTextGray3, false);
@@ -133,18 +161,27 @@ class WthihSheet {
         if (saved.optBoolean("truncated")) {
             text("Диапазон слишком большой: взяты последние " + saved.optInt("count") + " сообщений.", 14, Theme.key_text_RedRegular, false);
         }
-        if (!report.optString("note").isEmpty()) {
-            text("⚠ " + report.optString("note"), 14, Theme.key_dialogTextGray3, false);
-        }
-        text(report.optString("summary"), 16, Theme.key_dialogTextBlack, false).setTextIsSelectable(true);
 
+        LinearLayout card = new LinearLayout(context);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(0, AndroidUtilities.dp(9), 0, AndroidUtilities.dp(9));
+        card.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(14), color(Theme.key_windowBackgroundGray)));
+        content.addView(card, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 12, 8, 12, 4));
+        textIn(card, report.optString("summary"), 17, Theme.key_dialogTextBlack, false).setTextIsSelectable(true);
+        if (!report.optString("note").isEmpty()) {
+            textIn(card, "⚠ " + report.optString("note"), 14, Theme.key_dialogTextGray3, false);
+        }
+
+        JSONObject sources = saved.optJSONObject("sources");
         for (String[] section : WthihCore.SECTIONS) {
-            section(section[1], report.optJSONArray(section[0]));
+            boolean open = "important".equals(section[0]) || "for_me".equals(section[0])
+                    || "decisions".equals(section[0]) || "tasks".equals(section[0]);
+            section(section[1], report.optJSONArray(section[0]), sources, open);
         }
         if (local != null) {
-            section("Ещё без твоего ответа", local.optJSONArray("unanswered"));
-            section("Ссылки", local.optJSONArray("links"));
-            section("Файлы", local.optJSONArray("files"));
+            section("Ещё без твоего ответа", local.optJSONArray("unanswered"), sources, true);
+            section("Ссылки", local.optJSONArray("links"), sources, false);
+            section("Файлы", local.optJSONArray("files"), sources, false);
         }
 
         text("Вопрос по этой переписке", 14, Theme.key_dialogTextBlue2, true).setPadding(AndroidUtilities.dp(21), AndroidUtilities.dp(18), AndroidUtilities.dp(21), 0);
@@ -190,22 +227,42 @@ class WthihSheet {
         });
     }
 
-    private void section(String title, JSONArray items) {
+    private void section(String title, JSONArray items, JSONObject sources, boolean open) {
         if (items == null || items.length() == 0) {
             return;
         }
-        text(title, 14, Theme.key_dialogTextBlue2, true).setPadding(AndroidUtilities.dp(21), AndroidUtilities.dp(18), AndroidUtilities.dp(21), AndroidUtilities.dp(2));
+        LinearLayout list = new LinearLayout(context);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setVisibility(open ? View.VISIBLE : View.GONE);
+        String name = title + " · " + items.length();
+        TextView header = text(name + (open ? "  ▾" : "  ▸"), 15, Theme.key_dialogTextBlue2, true);
+        header.setPadding(AndroidUtilities.dp(21), AndroidUtilities.dp(13), AndroidUtilities.dp(21), AndroidUtilities.dp(7));
+        header.setBackground(Theme.getSelectorDrawable(color(Theme.key_listSelector), false));
+        header.setOnClickListener(v -> {
+            boolean show = list.getVisibility() != View.VISIBLE;
+            list.setVisibility(show ? View.VISIBLE : View.GONE);
+            header.setText(name + (show ? "  ▾" : "  ▸"));
+        });
+        content.addView(list, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) {
                 continue;
             }
             JSONArray ids = item.optJSONArray("ids");
-            TextView view = text("• " + item.optString("text"), 15, Theme.key_dialogTextBlack, false);
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.VERTICAL);
+            list.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            textIn(row, "• " + item.optString("text"), 15, Theme.key_dialogTextBlack, false);
             if (ids != null && ids.length() > 0) {
                 int id = ids.optInt(0);
-                view.setBackground(Theme.getSelectorDrawable(color(Theme.key_listSelector), false));
-                view.setOnClickListener(v -> actions.openMessage(id));
+                String source = sources == null ? "" : sources.optString(String.valueOf(id));
+                if (!source.isEmpty()) {
+                    TextView line = textIn(row, source + (ids.length() > 1 ? " · ещё " + (ids.length() - 1) : ""), 12, Theme.key_dialogTextGray3, false);
+                    line.setPadding(AndroidUtilities.dp(33), 0, AndroidUtilities.dp(21), AndroidUtilities.dp(5));
+                }
+                row.setBackground(Theme.getSelectorDrawable(color(Theme.key_listSelector), false));
+                row.setOnClickListener(v -> actions.openMessage(id));
             }
         }
     }
