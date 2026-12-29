@@ -1,0 +1,276 @@
+package org.telegram.ui.Wthih;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Runs analyses. At most one per chat; ready results are reused instead of asking the model again. */
+final class WthihEngine {
+
+    /** Above this many requests the user is asked before anything is sent. */
+    static final int CONFIRM_REQUESTS = 3;
+
+    interface Listener {
+        void onStatus(String status);
+        void onConfirm(int messages, int requests, Runnable proceed, Runnable stop);
+        void onReport(JSONObject report, boolean fromCache);
+        void onError(String message);
+    }
+
+    static final class Job {
+        final String chatKey;
+        final AtomicBoolean cancelled = new AtomicBoolean();
+        final WthihGemini gemini = new WthihGemini();
+        String status = "Загружаю сообщения…";
+        Listener listener;
+
+        Job(String chatKey) {
+            this.chatKey = chatKey;
+        }
+
+        void cancel() {
+            cancelled.set(true);
+            gemini.cancel();
+            jobs.remove(chatKey, this);
+        }
+    }
+
+    // Accessed on the UI thread only.
+    private static final Map<String, Job> jobs = new HashMap<>();
+    private static final ExecutorService executor = Executors.newCachedThreadPool();
+
+    private WthihEngine() {
+    }
+
+    static String chatKey(int account, long dialogId, long topicId) {
+        return account + "_" + dialogId + "_" + topicId;
+    }
+
+    static Job running(String chatKey) {
+        return jobs.get(chatKey);
+    }
+
+    static Job start(int account, long dialogId, long topicId, WthihRange range, boolean force, Listener listener) {
+        String chatKey = chatKey(account, dialogId, topicId);
+        Job existing = jobs.get(chatKey);
+        if (existing != null) {
+            existing.listener = listener;
+            return existing;
+        }
+        Job job = new Job(chatKey);
+        job.listener = listener;
+        jobs.put(chatKey, job);
+        final String key = WthihStore.apiKey();
+        final String model = WthihStore.model();
+        executor.execute(() -> run(job, account, dialogId, topicId, range, force, key, model));
+        return job;
+    }
+
+    private static void post(Job job, Runnable action) {
+        AndroidUtilities.runOnUIThread(() -> {
+            if (!job.cancelled.get() && job.listener != null) {
+                action.run();
+            }
+        });
+    }
+
+    private static void status(Job job, String status) {
+        AndroidUtilities.runOnUIThread(() -> {
+            job.status = status;
+            if (!job.cancelled.get() && job.listener != null) {
+                job.listener.onStatus(status);
+            }
+        });
+    }
+
+    private static void finish(Job job, Runnable action) {
+        AndroidUtilities.runOnUIThread(() -> {
+            jobs.remove(job.chatKey, job);
+            if (!job.cancelled.get() && job.listener != null) {
+                action.run();
+            }
+        });
+    }
+
+    private static void run(Job job, int account, long dialogId, long topicId, WthihRange range, boolean force, String key, String model) {
+        try {
+            WthihLoader.Result loaded = WthihLoader.load(account, dialogId, topicId, range, job.cancelled);
+            List<WthihCore.Msg> messages = loaded.messages;
+            if (messages.isEmpty()) {
+                finish(job, () -> job.listener.onError("В этом диапазоне нет сообщений."));
+                return;
+            }
+            String transcript = WthihCore.transcript(messages);
+            String reportKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + transcript);
+            JSONObject saved = WthihStore.report(job.chatKey, reportKey);
+            if (saved != null && !force) {
+                finish(job, () -> job.listener.onReport(saved, true));
+                return;
+            }
+
+            List<List<WthihCore.Msg>> blocks = WthihCore.split(messages);
+            List<String> blockKeys = new ArrayList<>();
+            int missing = 0;
+            for (List<WthihCore.Msg> block : blocks) {
+                String blockKey = WthihCore.sha256(WthihCore.PROMPT_VERSION + "\n" + model + "\n" + WthihCore.transcript(block));
+                blockKeys.add(blockKey);
+                if (WthihStore.block(blockKey) == null) {
+                    missing++;
+                }
+            }
+            int requests = missing + (blocks.size() > 1 ? 1 : 0);
+            if (requests > CONFIRM_REQUESTS && !confirm(job, messages.size(), requests)) {
+                return;
+            }
+
+            List<String> parts = new ArrayList<>();
+            JSONObject report = null;
+            int sent = 0;
+            for (int i = 0; i < blocks.size(); i++) {
+                checkCancelled(job);
+                JSONObject part = force && blocks.size() == 1 ? null : WthihStore.block(blockKeys.get(i));
+                if (part == null) {
+                    status(job, "Разбираю: запрос " + (++sent) + " из " + Math.max(requests, sent) + "…");
+                    String answer = job.gemini.generate(key, model, WthihCore.blockPrompt(WthihCore.transcript(blocks.get(i))), WthihCore.schema());
+                    part = WthihCore.clean(new JSONObject(answer), blocks.get(i));
+                    WthihStore.saveBlock(blockKeys.get(i), part);
+                }
+                parts.add(part.toString());
+                report = part;
+            }
+            if (blocks.size() > 1) {
+                checkCancelled(job);
+                String mergeKey = WthihCore.sha256("merge\n" + model + "\n" + blockKeys);
+                report = force ? null : WthihStore.block(mergeKey);
+                if (report == null) {
+                    status(job, "Собираю общий итог…");
+                    String answer = job.gemini.generate(key, model, WthihCore.mergePrompt(parts), WthihCore.schema());
+                    report = WthihCore.clean(new JSONObject(answer), messages);
+                    WthihStore.saveBlock(mergeKey, report);
+                }
+            }
+
+            JSONArray rangeJson = new JSONArray().put(messages.get(0).id).put(messages.get(messages.size() - 1).id);
+            JSONObject result = new JSONObject()
+                    .put("key", reportKey)
+                    .put("created", System.currentTimeMillis())
+                    .put("label", range.label)
+                    .put("count", messages.size())
+                    .put("truncated", loaded.truncated)
+                    .put("range", rangeJson)
+                    .put("hash", WthihCore.sha256(transcript))
+                    .put("report", report)
+                    .put("local", WthihCore.localSections(messages));
+            checkCancelled(job);
+            WthihStore.saveReport(job.chatKey, result);
+            finish(job, () -> job.listener.onReport(result, false));
+        } catch (InterruptedException e) {
+            finish(job, () -> {
+            });
+        } catch (Exception e) {
+            FileLog.e(e);
+            String message = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Не получилось: " + e.getClass().getSimpleName();
+            finish(job, () -> job.listener.onError(message));
+        }
+    }
+
+    private static void checkCancelled(Job job) throws InterruptedException {
+        if (job.cancelled.get()) {
+            throw new InterruptedException();
+        }
+    }
+
+    private static boolean confirm(Job job, int messages, int requests) throws InterruptedException {
+        final Boolean[] answer = new Boolean[1];
+        post(job, () -> job.listener.onConfirm(messages, requests, () -> {
+            synchronized (answer) {
+                answer[0] = true;
+                answer.notifyAll();
+            }
+        }, job::cancel));
+        synchronized (answer) {
+            while (answer[0] == null) {
+                checkCancelled(job);
+                answer.wait(200);
+            }
+        }
+        return answer[0];
+    }
+
+    /** Compares a saved report with the chat as it is now. Costs no model requests. */
+    static void checkOutdated(int account, long dialogId, long topicId, JSONObject saved, Runnable outdated) {
+        executor.execute(() -> {
+            try {
+                JSONArray ids = saved.getJSONArray("range");
+                WthihRange range = WthihRange.between(ids.getInt(0), ids.getInt(1));
+                WthihLoader.Result loaded = WthihLoader.load(account, dialogId, topicId, range, new AtomicBoolean());
+                if (!WthihCore.sha256(WthihCore.transcript(loaded.messages)).equals(saved.optString("hash"))) {
+                    AndroidUtilities.runOnUIThread(outdated);
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
+    }
+
+    interface Answer {
+        void onAnswer(String text, boolean ok);
+    }
+
+    /** Answers a question about an analysed range; repeated questions come from the saved report. */
+    static void ask(int account, long dialogId, long topicId, JSONObject saved, String question, Answer callback) {
+        String chatKey = chatKey(account, dialogId, topicId);
+        final String key = WthihStore.apiKey();
+        final String model = WthihStore.model();
+        final String qa = question.trim().toLowerCase();
+        JSONObject cache = saved.optJSONObject("qa");
+        if (cache != null && cache.has(qa)) {
+            callback.onAnswer(cache.optString(qa), true);
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                JSONArray ids = saved.getJSONArray("range");
+                WthihRange range = WthihRange.between(ids.getInt(0), ids.getInt(1));
+                List<WthihCore.Msg> messages = WthihLoader.load(account, dialogId, topicId, range, new AtomicBoolean()).messages;
+                String context = WthihCore.transcript(messages);
+                if (context.length() > 80000) {
+                    // Too long to resend whole: the ready analysis plus the newest messages.
+                    context = "Разбор всей переписки:\n" + saved.getJSONObject("report") + "\n\nПоследние сообщения:\n"
+                            + context.substring(context.length() - 40000);
+                }
+                String answer = new WthihGemini().generate(key, model, WthihCore.questionPrompt(context, question), null);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        JSONObject stored = saved.optJSONObject("qa");
+                        if (stored == null) {
+                            stored = new JSONObject();
+                            saved.put("qa", stored);
+                        }
+                        stored.put(qa, answer);
+                        if (WthihStore.report(chatKey, saved.optString("key")) != null) {
+                            WthihStore.saveReport(chatKey, saved);
+                        }
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                    }
+                    callback.onAnswer(answer, true);
+                });
+            } catch (Exception e) {
+                FileLog.e(e);
+                String message = e.getMessage() == null ? "Не получилось получить ответ." : e.getMessage();
+                AndroidUtilities.runOnUIThread(() -> callback.onAnswer(message, false));
+            }
+        });
+    }
+}

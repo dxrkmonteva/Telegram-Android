@@ -961,6 +961,8 @@ public class ChatActivity extends BaseFragment implements
     private int returnToMessageId;
     private int returnToLoadIndex;
     private int createUnreadMessageAfterId;
+    private org.telegram.ui.Wthih.WthihController wthih;
+    private int wthihReadMaxId;
     private boolean createUnreadMessageAfterIdLoading;
     private boolean loadingFromOldPosition;
 
@@ -1262,6 +1264,8 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_VIEW_STATISTICS = 115;
     public final static int OPTION_WELCOME_REVERT = 116;
     public final static int OPTION_SEND_MONEY = 117;
+    public final static int OPTION_WTHIH_FROM = 200;
+    public final static int OPTION_WTHIH_TO = 201;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -2714,6 +2718,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean onFragmentCreate() {
+        wthihReadMaxId = 0;
         final long chatId = arguments.getLong("chat_id", 0);
         final long userId = arguments.getLong("user_id", 0);
         final int encId = arguments.getInt("enc_id", 0);
@@ -3402,6 +3407,10 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        if (wthih != null) {
+            wthih.destroy();
+            wthih = null;
+        }
         if (messageMetricsView != null) {
             messageMetricsView.finish();
         }
@@ -7206,6 +7215,7 @@ public class ChatActivity extends BaseFragment implements
             final int indexToAdd = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;
             contentView.addView(sideControlsButtonsLayout, indexToAdd, LayoutHelper.createFrame(57, 300, Gravity.RIGHT | Gravity.BOTTOM));
         }
+        attachWthih();
 
         updateMessageListAccessibilityVisibility();
         mentionContainer = new MentionsContainerView(context, dialog_id, threadMessageId, ChatActivity.this, themeDelegate) {
@@ -18813,6 +18823,82 @@ public class ChatActivity extends BaseFragment implements
             }*/
         }
     };
+
+    private boolean isWthihAllowed() {
+        return chatMode == 0 && currentEncryptedChat == null && !isReport() && !isInPreviewMode() && !isPeerNoForwards();
+    }
+
+    private void attachWthih() {
+        if (wthih != null) {
+            wthih.destroy();
+            wthih = null;
+        }
+        if (!isWthihAllowed()) {
+            return;
+        }
+        if (wthihReadMaxId == 0) {
+            if (threadMessageId != 0) {
+                TLRPC.TL_forumTopic topic = isTopic ? getMessagesController().getTopicsController().findTopic(-dialog_id, threadMessageId) : null;
+                if (topic != null && topic.unread_count > 0) {
+                    wthihReadMaxId = topic.read_inbox_max_id;
+                }
+            } else {
+                TLRPC.Dialog dialog = getMessagesController().getDialog(dialog_id);
+                if (dialog != null && dialog.unread_count > 0) {
+                    wthihReadMaxId = dialog.read_inbox_max_id;
+                }
+            }
+        }
+        wthih = new org.telegram.ui.Wthih.WthihController(new org.telegram.ui.Wthih.WthihController.Chat() {
+            @Override
+            public Context context() {
+                return getParentActivity() != null ? getParentActivity() : contentView.getContext();
+            }
+
+            @Override
+            public int account() {
+                return currentAccount;
+            }
+
+            @Override
+            public long dialogId() {
+                return dialog_id;
+            }
+
+            @Override
+            public long topicId() {
+                return threadMessageId;
+            }
+
+            @Override
+            public Theme.ResourcesProvider resources() {
+                return themeDelegate;
+            }
+
+            @Override
+            public void scrollTo(int messageId) {
+                scrollToMessageId(messageId, 0, true, 0, true, 0);
+            }
+
+            @Override
+            public int topLimit() {
+                return actionBar.getMeasuredHeight() + AndroidUtilities.dp(56);
+            }
+
+            @Override
+            public int bottomLimit() {
+                // The side buttons already follow the input field and the keyboard.
+                return (int) (sideControlsButtonsLayout.getY() + sideControlsButtonsLayout.getHeight());
+            }
+
+            @Override
+            public boolean hidden() {
+                return actionBar.isActionModeShowed() || !isWthihAllowed();
+            }
+        }, wthihReadMaxId);
+        final int index = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;
+        wthih.attach(contentView, index);
+    }
 
     private void updateSecretStatus() {
         if (bottomOverlay == null) {
@@ -31065,6 +31151,16 @@ public class ChatActivity extends BaseFragment implements
                 selectedObject = message;
                 selectedObjectGroup = groupedMessages;
                 fillMessageMenu(primaryMessage, icons, items, options);
+                if (wthih != null && isWthihAllowed() && selectedObject.getId() > 0 && !selectedObject.isSponsored()) {
+                    if (wthih.hasRangeStart()) {
+                        items.add("Разобрать до сюда");
+                        options.add(OPTION_WTHIH_TO);
+                        icons.add(R.drawable.msg_info);
+                    }
+                    items.add("Разобрать отсюда");
+                    options.add(OPTION_WTHIH_FROM);
+                    icons.add(R.drawable.msg_info);
+                }
             }
 
             if (selectedObject != null && selectedObject.isHiddenSensitive() && !selectedObject.isMediaSpoilersRevealed) {
@@ -33935,6 +34031,18 @@ public class ChatActivity extends BaseFragment implements
                 final TLRPC.User user = getMessagesController().getUser(dialogId);
                 if (user != null) {
                     presentFragment(new WalletSendEnterAmount(user).setAllowOpenChat());
+                }
+                break;
+            }
+            case OPTION_WTHIH_FROM: {
+                if (wthih != null) {
+                    wthih.setRangeStart(selectedObject.getId());
+                }
+                break;
+            }
+            case OPTION_WTHIH_TO: {
+                if (wthih != null) {
+                    wthih.setRangeEnd(selectedObject.getId());
                 }
                 break;
             }

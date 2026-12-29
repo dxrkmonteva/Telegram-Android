@@ -1,0 +1,13 @@
+# What the hell is here?
+
+A button in a chat that explains what is going on in it, using your own Gemini API key.
+
+- Tap: unread messages. Long press: last 100 or 500, today, a date range, saved results, settings.
+- Exact range: message menu → "Разобрать отсюда", then "Разобрать до сюда" on another message.
+- Result: summary and sections; tap an item to jump to its source message. Ask follow-up questions.
+- One analysis per chat at a time. Results are stored on the phone and reused; long chats are split
+  into blocks so unchanged parts are not sent again.
+- Text only for now. Not available in secret chats or chats that forbid saving content.
+
+Message texts are sent to Google Gemini only when you start an analysis or ask a question.
+On the free Gemini tier Google may use them to improve its products.
