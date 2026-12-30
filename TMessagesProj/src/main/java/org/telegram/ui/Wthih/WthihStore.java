@@ -49,6 +49,21 @@ final class WthihStore {
         return prefs().getBoolean("voices", true);
     }
 
+    static boolean animations() {
+        return prefs().getBoolean("animations", true);
+    }
+
+    static boolean introAlways() {
+        return prefs().getBoolean("intro_always", false);
+    }
+
+    /** True once for the first opening, or every time if asked for in the settings. */
+    static boolean takeIntro() {
+        boolean show = introAlways() || !prefs().getBoolean("intro_seen", false);
+        prefs().edit().putBoolean("intro_seen", true).apply();
+        return show;
+    }
+
     /** A transcript never changes, so a voice message is sent to the model only once. */
     static String transcript(long voiceId) {
         JSONObject saved = read(new File(new File(root(), "voices"), voiceId + ".json"));

@@ -14,3 +14,12 @@ A button in a chat that explains what is going on in it, using your own Gemini A
 
 Message texts are sent to Google Gemini only when you start an analysis or ask a question.
 On the free Gemini tier Google may use them to improve its products.
+
+## Animations, nominations and history
+
+- "Red thread" intro on the first opening (settings: play it on every opening).
+- A quill writes the title while the analysis runs; a fresh analysis assembles the evidence board before it is shown (settings: animations).
+- Up to three joke nominations, made by the same request as the analysis.
+- Chaos level history of the chat, counted on the device from saved analyses.
+
+Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL OFL, licences next to the files).

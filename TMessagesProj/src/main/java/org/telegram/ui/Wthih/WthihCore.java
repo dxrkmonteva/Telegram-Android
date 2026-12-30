@@ -17,7 +17,7 @@ import java.util.Set;
 /** Pure logic of the chat analysis: no Android or Telegram classes, so it can be tested on a plain JVM. */
 public final class WthihCore {
 
-    public static final int PROMPT_VERSION = 3;
+    public static final int PROMPT_VERSION = 4;
     static final int MIN_BLOCK = 60;
     static final int MAX_BLOCK = 200;
     static final int MAX_BLOCK_CHARS = 24000;
@@ -192,12 +192,16 @@ public final class WthihCore {
         JSONObject link = new JSONObject().put("type", "OBJECT")
                 .put("properties", new JSONObject().put("from", integer).put("to", integer).put("label", string))
                 .put("required", new JSONArray().put("from").put("to").put("label"));
+        JSONObject award = new JSONObject().put("type", "OBJECT")
+                .put("properties", new JSONObject().put("title", string).put("name", string).put("reason", string))
+                .put("required", new JSONArray().put("title").put("name").put("reason"));
         JSONObject cardProperties = new JSONObject()
+                .put("awards", new JSONObject().put("type", "ARRAY").put("items", award))
                 .put("headline", string).put("complaints", string).put("diagnosis", string).put("prescription", string)
                 .put("nodes", new JSONObject().put("type", "ARRAY").put("items", node))
                 .put("links", new JSONObject().put("type", "ARRAY").put("items", link));
         JSONObject card = new JSONObject().put("type", "OBJECT").put("properties", cardProperties)
-                .put("required", new JSONArray().put("headline").put("complaints").put("diagnosis").put("prescription").put("nodes").put("links"));
+                .put("required", new JSONArray().put("headline").put("complaints").put("diagnosis").put("prescription").put("nodes").put("links").put("awards"));
         properties.put("chaos", integer).put("card", card);
         required.put("chaos").put("card");
         return new JSONObject().put("type", "OBJECT").put("properties", properties).put("required", required);
@@ -220,7 +224,11 @@ public final class WthihCore {
             + "nodes: до 5 участников (title — имя как в переписке, note — шуточное досье до 60 знаков); "
             + "если участник один, то он и его темы. links: до 6 связей между nodes по их номерам с нуля, label — одно-два слова. "
             + "complaints: на что «жалуется» чат. diagnosis: выдуманный смешной диагноз чату, а не людям, "
-            + "без названий настоящих болезней. prescription: шуточное назначение.\n";
+            + "без названий настоящих болезней. prescription: шуточное назначение. "
+            + "awards: до 3 шуточных номинаций участникам (title — название до 24 знаков, например «Главный опоздун»; "
+            + "name — имя как в переписке; reason — за что, до 40 знаков). Только за поступки и слова в этой переписке, "
+            + "не за внешность, здоровье, национальность, веру и другие личные свойства. "
+            + "Если повода нет или он серьёзный, оставь список пустым.\n";
 
     /** Tone of the retelling; empty for the calm one. Facts stay neutral in every tone. */
     public static String style(boolean bold, boolean swearing) {
@@ -347,7 +355,16 @@ public final class WthihCore {
                 links.put(new JSONObject().put("from", from).put("to", to).put("label", link.optString("label").trim()));
             }
         }
-        return result.put("nodes", nodes).put("links", links);
+        JSONArray awards = new JSONArray();
+        source = card.optJSONArray("awards");
+        for (int i = 0; source != null && i < source.length() && awards.length() < 3; i++) {
+            JSONObject award = source.optJSONObject(i);
+            if (award != null && !award.optString("title").trim().isEmpty() && !award.optString("name").trim().isEmpty()) {
+                awards.put(new JSONObject().put("title", award.optString("title").trim())
+                        .put("name", award.optString("name").trim()).put("reason", award.optString("reason").trim()));
+            }
+        }
+        return result.put("nodes", nodes).put("links", links).put("awards", awards);
     }
 
     private static final String LETTERS = "АБВГДЕЖЗИКЛМНОПРСТУФ";
@@ -402,8 +419,56 @@ public final class WthihCore {
                 JSONObject link = links.getJSONObject(i);
                 link.put("label", anonymize(link.optString("label"), names));
             }
+            JSONArray awards = card.optJSONArray("awards");
+            for (int i = 0; awards != null && i < awards.length(); i++) {
+                JSONObject award = awards.getJSONObject(i);
+                for (String key : new String[]{"title", "name", "reason"}) {
+                    award.put(key, anonymize(award.optString(key), names));
+                }
+            }
         }
         return copy;
+    }
+
+    /**
+     * Chaos levels of the chat's saved analyses up to the shown one, oldest first, at most eight.
+     * reports may come in any order.
+     */
+    public static int[] history(List<JSONObject> reports, JSONObject shown) {
+        List<JSONObject> earlier = new ArrayList<>();
+        for (JSONObject saved : reports) {
+            JSONObject report = saved.optJSONObject("report");
+            if (report != null && report.has("chaos") && saved.optLong("created") < shown.optLong("created")) {
+                earlier.add(saved);
+            }
+        }
+        java.util.Collections.sort(earlier, (a, b) -> Long.compare(a.optLong("created"), b.optLong("created")));
+        JSONObject current = shown.optJSONObject("report");
+        if (current != null && current.has("chaos")) {
+            earlier.add(shown);
+        }
+        int from = Math.max(0, earlier.size() - 8);
+        int[] levels = new int[earlier.size() - from];
+        for (int i = 0; i < levels.length; i++) {
+            levels[i] = earlier.get(from + i).optJSONObject("report").optInt("chaos");
+        }
+        return levels;
+    }
+
+    /** The nominations as lines of text. */
+    public static String awards(JSONObject report) {
+        JSONObject card = report.optJSONObject("card");
+        JSONArray awards = card == null ? null : card.optJSONArray("awards");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; awards != null && i < awards.length(); i++) {
+            JSONObject award = awards.optJSONObject(i);
+            b.append(i > 0 ? "\n" : "").append("🏆 ").append(award.optString("title")).append(" — ")
+                    .append(award.optString("name"));
+            if (!award.optString("reason").isEmpty()) {
+                b.append(": ").append(award.optString("reason"));
+            }
+        }
+        return b.toString();
     }
 
     public static List<String> people(List<Msg> messages) {

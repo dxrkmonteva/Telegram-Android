@@ -33,6 +33,8 @@ class WthihSheet {
         void refresh(boolean force);
         void delete(JSONObject report);
         void share(JSONObject report);
+        /** All saved analyses of this chat. */
+        java.util.List<JSONObject> saved();
         void ask(JSONObject report, String question, WthihEngine.Answer callback);
     }
 
@@ -104,7 +106,12 @@ class WthihSheet {
 
     void showProgress(String value) {
         content.removeAllViews();
-        text(TITLE, 20, Theme.key_dialogTextBlack, true);
+        if (WthihStore.animations()) {
+            content.addView(WthihAnim.quill(context, color(Theme.key_dialogTextBlack)),
+                    LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 92));
+        } else {
+            text(TITLE, 20, Theme.key_dialogTextBlack, true);
+        }
         status = text(value, 15, Theme.key_dialogTextGray3, false);
         if (!WthihStore.style().isEmpty()) {
             waiting(text("", 16, Theme.key_dialogTextBlack, false), 0);
@@ -163,6 +170,14 @@ class WthihSheet {
                 + (report.has("chaos") ? " · бардак " + report.optInt("chaos") + "/10" : "")
                 + (fromCache ? " · сохранённый разбор от " + LocaleController.formatDateTime(saved.optLong("created") / 1000, false) : "");
         text(info, 13, Theme.key_dialogTextGray3, false);
+        int[] levels = WthihCore.history(actions.saved(), saved);
+        if (levels.length > 1) {
+            int before = levels[levels.length - 2], now = levels[levels.length - 1];
+            text("В прошлый раз было " + before + "/10, сейчас " + now + "/10"
+                    + (now > before ? " — бардак растёт" : now < before ? " — стало спокойнее" : " — стабильно"), 13, Theme.key_dialogTextGray3, false);
+            content.addView(WthihAnim.history(context, levels, color(Theme.key_dialogTextGray3)),
+                    LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 64));
+        }
         outdated = button("Переписка изменилась — обновить разбор", () -> actions.refresh(false));
         outdated.setVisibility(View.GONE);
         if (saved.optBoolean("truncated")) {
@@ -177,6 +192,12 @@ class WthihSheet {
         textIn(card, report.optString("summary"), 17, Theme.key_dialogTextBlack, false).setTextIsSelectable(true);
         if (!report.optString("note").isEmpty()) {
             textIn(card, "⚠ " + report.optString("note"), 14, Theme.key_dialogTextGray3, false);
+        }
+
+        String awards = WthihCore.awards(report);
+        if (!awards.isEmpty()) {
+            text("Номинации", 15, Theme.key_dialogTextBlue2, true);
+            text(awards, 15, Theme.key_dialogTextBlack, false);
         }
 
         button("Поделиться", () -> actions.share(saved));

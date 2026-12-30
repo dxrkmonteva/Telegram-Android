@@ -90,6 +90,25 @@ public class WthihController {
         }
     }
 
+    /** Plays the intro the first time, then goes on. */
+    private void intro(Runnable then) {
+        if (WthihStore.takeIntro()) {
+            WthihAnim.intro(chat.context(), then);
+        } else {
+            then.run();
+        }
+    }
+
+    /** Puts the finished analysis into the sheet; a fresh one first assembles its evidence board. */
+    private void reveal(JSONObject report, boolean fromCache) {
+        openSheet().showReport(report, fromCache);
+        JSONObject result = report.optJSONObject("report");
+        if (!fromCache && !destroyed && WthihStore.animations() && result != null && result.has("card")) {
+            AndroidUtilities.hideKeyboard(sheet.sheet.getCurrentFocus());
+            WthihAnim.board(chat.context(), result, report.optInt("count"));
+        }
+    }
+
     /** Used without a floating button, from the chat list. */
     public void showActions() {
         showMenu();
@@ -174,6 +193,10 @@ public class WthihController {
                 patient = "Чат без имени";
             }
             String caption = "What the hell is here?\n\n" + report.optString("summary");
+            String awards = WthihCore.awards(report);
+            if (!awards.isEmpty() && kind == 2) {
+                caption += "\n\n" + awards;
+            }
             if (kind == 2) {
                 chat.share(caption);
                 return;
@@ -218,9 +241,13 @@ public class WthihController {
     private boolean waitingFromCache;
 
     private void onTap() {
+        intro(this::tapped);
+    }
+
+    private void tapped() {
         if (button.isReady() && waitingReport != null) {
             busy(false);
-            openSheet().showReport(waitingReport, waitingFromCache);
+            reveal(waitingReport, waitingFromCache);
             waitingReport = null;
             return;
         }
@@ -231,7 +258,7 @@ public class WthihController {
         } else if (readMaxId > 0) {
             start(WthihRange.unread(readMaxId), false);
         } else {
-            showMenu();
+            menu();
         }
     }
 
@@ -251,6 +278,10 @@ public class WthihController {
     }
 
     private void showMenu() {
+        intro(this::menu);
+    }
+
+    private void menu() {
         CharSequence[] items = {"Непрочитанные", "Последние 100", "Последние 500", "За сегодня", "Выбрать даты…", "Сохранённые разборы", "Настройки"};
         dialog("Что разобрать?", items, which -> {
             if (which == 0) {
@@ -349,6 +380,10 @@ public class WthihController {
         layout.addView(bold);
         CheckBox swearing = checkBox(context, "С матом", WthihStore.swearing());
         layout.addView(swearing);
+        CheckBox animations = checkBox(context, "Анимации (перо и доска)", WthihStore.animations());
+        layout.addView(animations);
+        CheckBox introAlways = checkBox(context, "Заставка при каждом открытии", WthihStore.introAlways());
+        layout.addView(introAlways);
         AlertDialog.Builder builder = new AlertDialog.Builder(context, chat.resources());
         builder.setTitle("What the hell is here?");
         builder.setView(layout);
@@ -359,6 +394,8 @@ public class WthihController {
                     .putBoolean("voices", voices.isChecked())
                     .putBoolean("bold", bold.isChecked())
                     .putBoolean("swearing", swearing.isChecked())
+                    .putBoolean("animations", animations.isChecked())
+                    .putBoolean("intro_always", introAlways.isChecked())
                     .apply();
             if (then != null && !WthihStore.apiKey().isEmpty()) {
                 then.run();
@@ -446,7 +483,7 @@ public class WthihController {
             public void onReport(JSONObject report, boolean fromCache) {
                 if (button == null || sheet != null && sheet.sheet.isShowing()) {
                     busy(false);
-                    openSheet().showReport(report, fromCache);
+                    reveal(report, fromCache);
                 } else {
                     // The sheet was closed while waiting: do not pop up over the chat.
                     waitingReport = report;
@@ -505,6 +542,11 @@ public class WthihController {
             public void share(JSONObject report) {
                 created[0].sheet.dismiss();
                 showShare(report);
+            }
+
+            @Override
+            public List<JSONObject> saved() {
+                return WthihStore.reports(chatKey());
             }
 
             @Override
