@@ -23,3 +23,12 @@ On the free Gemini tier Google may use them to improve its products.
 - Chaos level history of the chat, counted on the device from saved analyses.
 
 Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL OFL, licences next to the files).
+
+## Case file interface
+
+- The analysis opens as a case folder: paper pages, bookmark tabs and an animated chaos meter.
+- The menu is a grid of tiles; sharing shows thumbnails of both pictures.
+- Interrogation: questions answered in the chosen tone, with the messages quoted as evidence.
+- "Who is right?": mark an argument from the message menu and get a verdict (one request).
+- Hall of fame: nominations counted over the saved analyses of a chat.
+- A counter of Gemini requests sent today.

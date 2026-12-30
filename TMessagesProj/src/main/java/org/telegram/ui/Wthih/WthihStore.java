@@ -49,6 +49,20 @@ final class WthihStore {
         return prefs().getBoolean("voices", true);
     }
 
+    private static String today() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+    }
+
+    static synchronized void countRequest() {
+        int sent = requestsToday();
+        prefs().edit().putString("requests_day", today()).putInt("requests", sent + 1).apply();
+    }
+
+    /** Requests sent to Gemini from this phone today. */
+    static int requestsToday() {
+        return today().equals(prefs().getString("requests_day", "")) ? prefs().getInt("requests", 0) : 0;
+    }
+
     static boolean animations() {
         return prefs().getBoolean("animations", true);
     }

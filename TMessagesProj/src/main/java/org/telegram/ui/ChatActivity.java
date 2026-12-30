@@ -963,6 +963,7 @@ public class ChatActivity extends BaseFragment implements
     private int createUnreadMessageAfterId;
     private org.telegram.ui.Wthih.WthihController wthih;
     private int wthihReadMaxId;
+    private int wthihUnread;
     private boolean createUnreadMessageAfterIdLoading;
     private boolean loadingFromOldPosition;
 
@@ -1266,6 +1267,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_WTHIH_FROM = 200;
     public final static int OPTION_WTHIH_TO = 201;
+    public final static int OPTION_WTHIH_VERDICT = 202;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -2719,6 +2721,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public boolean onFragmentCreate() {
         wthihReadMaxId = 0;
+        wthihUnread = 0;
         final long chatId = arguments.getLong("chat_id", 0);
         final long userId = arguments.getLong("user_id", 0);
         final int encId = arguments.getInt("enc_id", 0);
@@ -18841,11 +18844,13 @@ public class ChatActivity extends BaseFragment implements
                 TLRPC.TL_forumTopic topic = isTopic ? getMessagesController().getTopicsController().findTopic(-dialog_id, threadMessageId) : null;
                 if (topic != null && topic.unread_count > 0) {
                     wthihReadMaxId = topic.read_inbox_max_id;
+                    wthihUnread = topic.unread_count;
                 }
             } else {
                 TLRPC.Dialog dialog = getMessagesController().getDialog(dialog_id);
                 if (dialog != null && dialog.unread_count > 0) {
                     wthihReadMaxId = dialog.read_inbox_max_id;
+                    wthihUnread = dialog.unread_count;
                 }
             }
         }
@@ -18907,6 +18912,11 @@ public class ChatActivity extends BaseFragment implements
                     return currentChat.title;
                 }
                 return currentUser != null ? UserObject.getUserName(currentUser) : "Чат";
+            }
+
+            @Override
+            public int unread() {
+                return wthihUnread;
             }
 
             @Override
@@ -31174,6 +31184,9 @@ public class ChatActivity extends BaseFragment implements
                         items.add("Разобрать до сюда");
                         options.add(OPTION_WTHIH_TO);
                         icons.add(R.drawable.msg_info);
+                        items.add("Кто прав? (досюда)");
+                        options.add(OPTION_WTHIH_VERDICT);
+                        icons.add(R.drawable.msg_info);
                     }
                     items.add("Разобрать отсюда");
                     options.add(OPTION_WTHIH_FROM);
@@ -34061,6 +34074,12 @@ public class ChatActivity extends BaseFragment implements
             case OPTION_WTHIH_TO: {
                 if (wthih != null) {
                     wthih.setRangeEnd(selectedObject.getId());
+                }
+                break;
+            }
+            case OPTION_WTHIH_VERDICT: {
+                if (wthih != null) {
+                    wthih.setRangeVerdict(selectedObject.getId());
                 }
                 break;
             }

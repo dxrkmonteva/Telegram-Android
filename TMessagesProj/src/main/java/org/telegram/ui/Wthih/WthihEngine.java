@@ -249,7 +249,63 @@ final class WthihEngine {
     }
 
     interface Answer {
-        void onAnswer(String text, boolean ok);
+        void onAnswer(String text, boolean ok, JSONArray evidence);
+    }
+
+    interface Verdict {
+        void onVerdict(JSONObject verdict);
+        void onError(String message);
+    }
+
+    static final int VERDICT_LIMIT = 300;
+
+    /** Judges the argument in a range: one request, remembered for the same messages. */
+    static Job verdict(int account, long dialogId, long topicId, WthihRange range, Verdict callback) {
+        String chatKey = chatKey(account, dialogId, topicId);
+        if (jobs.containsKey(chatKey)) {
+            return null;
+        }
+        Job job = new Job(chatKey);
+        jobs.put(chatKey, job);
+        final String key = WthihStore.apiKey();
+        final String model = WthihStore.model();
+        final String style = WthihStore.style();
+        executor.execute(() -> {
+            try {
+                List<WthihCore.Msg> messages = WthihLoader.load(account, dialogId, topicId, range, job.cancelled).messages;
+                if (messages.size() > VERDICT_LIMIT) {
+                    throw new IOException("Слишком длинный спор: " + messages.size() + " сообщений, а можно до " + VERDICT_LIMIT + ".");
+                }
+                if (messages.isEmpty()) {
+                    throw new IOException("В этом диапазоне нет сообщений.");
+                }
+                String transcript = WthihCore.transcript(messages);
+                String cacheKey = WthihCore.sha256("verdict\n" + model + "\n" + style + transcript);
+                JSONObject cached = WthihStore.block(cacheKey);
+                if (cached == null) {
+                    String answer = job.gemini.generate(key, model, WthihCore.verdictPrompt(transcript, style), WthihCore.verdictSchema());
+                    cached = WthihCore.cleanVerdict(new JSONObject(answer), messages);
+                    WthihStore.saveBlock(cacheKey, cached);
+                }
+                final JSONObject verdict = cached;
+                AndroidUtilities.runOnUIThread(() -> {
+                    jobs.remove(chatKey, job);
+                    if (!job.cancelled.get()) {
+                        callback.onVerdict(verdict);
+                    }
+                });
+            } catch (Exception e) {
+                FileLog.e(e);
+                String message = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Не получилось: " + e.getClass().getSimpleName();
+                AndroidUtilities.runOnUIThread(() -> {
+                    jobs.remove(chatKey, job);
+                    if (!job.cancelled.get()) {
+                        callback.onError(message);
+                    }
+                });
+            }
+        });
+        return job;
     }
 
     /** Answers a question about an analysed range; repeated questions come from the saved report. */
@@ -261,7 +317,8 @@ final class WthihEngine {
         final String qa = question.trim().toLowerCase() + (style.isEmpty() ? "" : "|" + WthihCore.sha256(style).substring(0, 8));
         JSONObject cache = saved.optJSONObject("qa");
         if (cache != null && cache.has(qa)) {
-            callback.onAnswer(cache.optString(qa), true);
+            JSONObject quotes = saved.optJSONObject("ev");
+            callback.onAnswer(cache.optString(qa), true, quotes == null ? null : quotes.optJSONArray(qa));
             return;
         }
         executor.execute(() -> {
@@ -276,8 +333,15 @@ final class WthihEngine {
                             + context.substring(context.length() - 40000);
                 }
                 String answer = new WthihGemini().generate(key, model, WthihCore.questionPrompt(context, question, style), null);
+                JSONArray evidence = WthihCore.evidence(answer, messages);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
+                        JSONObject quotes = saved.optJSONObject("ev");
+                        if (quotes == null) {
+                            quotes = new JSONObject();
+                            saved.put("ev", quotes);
+                        }
+                        quotes.put(qa, evidence);
                         JSONObject stored = saved.optJSONObject("qa");
                         if (stored == null) {
                             stored = new JSONObject();
@@ -290,12 +354,12 @@ final class WthihEngine {
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
-                    callback.onAnswer(answer, true);
+                    callback.onAnswer(answer, true, evidence);
                 });
             } catch (Exception e) {
                 FileLog.e(e);
                 String message = e.getMessage() == null ? "Не получилось получить ответ." : e.getMessage();
-                AndroidUtilities.runOnUIThread(() -> callback.onAnswer(message, false));
+                AndroidUtilities.runOnUIThread(() -> callback.onAnswer(message, false, null));
             }
         });
     }

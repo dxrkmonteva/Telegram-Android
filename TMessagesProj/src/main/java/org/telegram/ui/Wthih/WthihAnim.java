@@ -150,6 +150,45 @@ final class WthihAnim {
         };
     }
 
+    /** The chaos meter; it trembles for a few seconds and then rests. A tap replays it. */
+    static View gauge(Context context, int level, boolean swearing) {
+        final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        View view = new View(context) {
+            private long started;
+
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                int width = MeasureSpec.getSize(widthSpec);
+                setMeasuredDimension(width, width * 640 / 1080);
+            }
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                if (started == 0) {
+                    started = SystemClock.uptimeMillis();
+                }
+                float t = WthihStore.animations() ? (SystemClock.uptimeMillis() - started) / 1000f : 100;
+                canvas.save();
+                canvas.scale(getWidth() / 1080f, getWidth() / 1080f);
+                WthihScenes.gauge(canvas, paint, level, swearing, Math.min(t, 6f));
+                canvas.restore();
+                if (t < 6) {
+                    postInvalidateOnAnimation();
+                }
+            }
+
+            @Override
+            public boolean performClick() {
+                started = 0;
+                invalidate();
+                return super.performClick();
+            }
+        };
+        view.setOnClickListener(v -> {
+        });
+        return view;
+    }
+
     /** Bars of the chaos level, oldest first. */
     static View history(Context context, int[] levels, int textColor) {
         final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);

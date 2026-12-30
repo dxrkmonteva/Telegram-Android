@@ -118,6 +118,53 @@ final class WthihScenes {
         return Math.max(0, Math.min(1, (t - start) / length));
     }
 
+    /** The chaos meter, 1080x640: the needle flies up to the level and trembles when it is high. */
+    static void gauge(Canvas canvas, Paint paint, int level, boolean swearing, float t) {
+        float cx = 540, cy = 450, r = 390;
+        RectF arc = new RectF(cx - r, cy - r, cx + r, cy + r);
+        int[] colors = {0xff4c8c4a, 0xff6a994e, 0xff8aa84f, 0xffc9b035, 0xffe0a526, 0xffe5891f, 0xffe06a1c, 0xffd6451b, 0xffc1121f, 0xff8d0b17};
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(70);
+        for (int i = 0; i < 10; i++) {
+            paint.setColor(colors[i]);
+            canvas.drawArc(arc, 180 + 18 * i + 1, 16, false, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xff231b14);
+        paint.setTypeface(AndroidUtilities.getTypeface("fonts/wthih_mono.ttf"));
+        paint.setTextSize(38);
+        paint.setTextAlign(Paint.Align.CENTER);
+        for (int i = 1; i <= 10; i++) {
+            double a = Math.toRadians(180 + 18 * i - 9);
+            canvas.drawText(String.valueOf(i), cx + (r - 90) * (float) Math.cos(a), cy + (r - 90) * (float) Math.sin(a) + 13, paint);
+        }
+        // Ease out with a bounce past the target, then trembling.
+        float p = progress(t, 0.2f, 1.2f);
+        float q = p - 1;
+        float eased = 1 + 2.4f * q * q * q + 1.4f * q * q;
+        float shake = level >= 7 && p >= 1 ? (level - 6) * 0.55f * (float) Math.sin(t * 31) * (0.6f + 0.4f * (float) Math.sin(t * 7)) : 0;
+        float angle = 180 + (18 * level - 9) * eased + shake;
+        canvas.save();
+        canvas.rotate(angle, cx, cy);
+        Path needle = new Path();
+        needle.moveTo(cx + r - 40, cy);
+        needle.lineTo(cx - 40, cy - 18);
+        needle.lineTo(cx - 40, cy + 18);
+        needle.close();
+        paint.setColor(0xff231b14);
+        canvas.drawPath(needle, paint);
+        canvas.restore();
+        canvas.drawCircle(cx, cy, 44, paint);
+        paint.setColor(0xffe0b65a);
+        canvas.drawCircle(cx, cy, 18, paint);
+        String word = level <= 3 ? "тишь да гладь" : level <= 6 ? "суета" : level <= 8 ? "бардак" : swearing ? "полный пиздец" : "полный хаос";
+        paint.setColor(0xffc1121f);
+        paint.setTypeface(AndroidUtilities.getTypeface("fonts/wthih_stamp.ttf"));
+        paint.setTextSize(70);
+        canvas.drawText(word + " · " + level + "/10", cx, 590, paint);
+        paint.setTextAlign(Paint.Align.LEFT);
+    }
+
     /**
      * Intro: the noise of a chat flies around in the dark, a red thread pulls it into one knot,
      * the knot bursts, the quill writes the title and a stamp opens the case.

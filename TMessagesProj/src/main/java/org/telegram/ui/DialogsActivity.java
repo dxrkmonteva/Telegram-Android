@@ -8506,6 +8506,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
 
             @Override
+            public int unread() {
+                return dialog != null ? dialog.unread_count : 0;
+            }
+
+            @Override
             public String title() {
                 if (DialogObject.isUserDialog(dialogId)) {
                     return UserObject.getUserName(getMessagesController().getUser(dialogId));

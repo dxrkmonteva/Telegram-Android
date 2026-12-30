@@ -46,6 +46,7 @@ final class WthihGemini {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             c.setRequestProperty("x-goog-api-key", key);
+            WthihStore.countRequest();
             try (OutputStream out = c.getOutputStream()) {
                 out.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }

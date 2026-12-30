@@ -21,6 +21,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
 
@@ -42,6 +43,8 @@ public class WthihController {
         void share(String text);
         void sendImage(String path, String caption);
         String title();
+        /** How many messages were unread when the chat was opened. */
+        int unread();
         /** Bottom edge, in the content view's coordinates, that the button must stay above. */
         int bottomLimit();
         int topLimit();
@@ -144,75 +147,94 @@ public class WthihController {
         start(range, false);
     }
 
-    private void showShare(JSONObject saved) {
-        Context context = chat.context();
-        LinearLayout layout = new LinearLayout(context);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(AndroidUtilities.dp(22), 0, AndroidUtilities.dp(22), 0);
-        CheckBox hide = checkBox(context, "Скрыть имена", false);
-        layout.addView(hide);
-        AlertDialog.Builder builder = new AlertDialog.Builder(context, chat.resources());
-        builder.setTitle("Поделиться");
-        builder.setView(layout);
-        final AlertDialog[] dialog = new AlertDialog[1];
-        String[] titles = {"Доска улик", "Медкарта чата", "Текстом"};
-        for (int i = 0; i < titles.length; i++) {
-            final int kind = i;
-            TextView item = new TextView(context);
-            item.setText(titles[i]);
-            item.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-            item.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, chat.resources()));
-            item.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(13), 0, AndroidUtilities.dp(13));
-            item.setBackground(Theme.getSelectorDrawable(Theme.getColor(Theme.key_listSelector, chat.resources()), false));
-            item.setOnClickListener(v -> {
-                dialog[0].dismiss();
-                share(saved, kind, hide.isChecked());
-            });
-            layout.addView(item);
-        }
-        builder.setNegativeButton("Отмена", null);
-        dialog[0] = builder.create();
-        dialog[0].show();
+    private Bitmap picture(JSONObject report, JSONObject saved, int kind, boolean hidden) {
+        return kind == 0 ? WthihCard.board(report, saved.optInt("count"))
+                : WthihCard.medical(report, hidden ? "Чат без имени" : chat.title(), saved.optInt("count"));
     }
 
-    private void share(JSONObject saved, int kind, boolean hideNames) {
-        try {
-            JSONObject report = saved.getJSONObject("report");
-            String patient = chat.title();
-            JSONArray people = saved.optJSONArray("people");
-            if (hideNames) {
-                if (people == null) {
-                    Toast.makeText(chat.context(), "Этот разбор старый: чтобы скрыть имена, разбери заново", Toast.LENGTH_LONG).show();
+    /** The report, with names replaced if asked; null when an old report has no list of people. */
+    private JSONObject shared(JSONObject saved, boolean hideNames) throws org.json.JSONException {
+        JSONObject report = saved.getJSONObject("report");
+        if (!hideNames) {
+            return report;
+        }
+        JSONArray people = saved.optJSONArray("people");
+        if (people == null) {
+            Toast.makeText(chat.context(), "Этот разбор старый: чтобы скрыть имена, разбери заново", Toast.LENGTH_LONG).show();
+            return null;
+        }
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < people.length(); i++) {
+            names.add(people.getString(i));
+        }
+        return WthihCore.hideNames(report, names);
+    }
+
+    private void showShare(JSONObject saved) {
+        Context context = chat.context();
+        LinearLayout layout = WthihPaper.column(context);
+        BottomSheet target = WthihPaper.sheet(context, chat.resources(), layout);
+        WthihPaper.text(layout, "Поделиться", 22, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
+        LinearLayout row = new LinearLayout(context);
+        row.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
+        layout.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        CheckBox hide = checkBox(context, "Скрыть имена", false);
+        hide.setTextColor(WthihPaper.INK);
+
+        JSONObject original = saved.optJSONObject("report");
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            row.removeAllViews();
+            if (original == null || !original.has("card")) {
+                WthihPaper.text(layout, "Для картинок нажми «Разобрать заново»", 13, WthihPaper.SOFT, null);
+                return;
+            }
+            try {
+                JSONObject report = shared(saved, hide.isChecked());
+                if (report == null) {
+                    hide.setChecked(false);
                     return;
                 }
-                List<String> names = new ArrayList<>();
-                for (int i = 0; i < people.length(); i++) {
-                    names.add(people.getString(i));
+                String[] names = {"Доска улик", "Медкарта чата"};
+                for (int i = 0; i < 2; i++) {
+                    Bitmap bitmap = picture(report, saved, i, hide.isChecked());
+                    LinearLayout column = WthihPaper.column(context);
+                    ImageView image = new ImageView(context);
+                    image.setAdjustViewBounds(true);
+                    image.setImageBitmap(bitmap);
+                    image.setOnClickListener(v -> {
+                        target.dismiss();
+                        preview(bitmap, caption(report));
+                    });
+                    column.addView(image, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                    WthihPaper.text(column, names[i], 15, WthihPaper.INK, WthihPaper.marck()).setGravity(android.view.Gravity.CENTER);
+                    row.addView(column, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 6, 6, 6, 0));
                 }
-                report = WthihCore.hideNames(report, names);
-                patient = "Чат без имени";
+            } catch (Exception e) {
+                FileLog.e(e);
+                Toast.makeText(context, "Не получилось сделать картинку", Toast.LENGTH_SHORT).show();
             }
-            String caption = "What the hell is here?\n\n" + report.optString("summary");
-            String awards = WthihCore.awards(report);
-            if (!awards.isEmpty() && kind == 2) {
-                caption += "\n\n" + awards;
+        };
+        hide.setOnClickListener(v -> render[0].run());
+        layout.addView(hide, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 16, 4, 16, 4));
+        WthihPaper.button(layout, "Отправить текстом", WthihPaper.BADGE, () -> {
+            try {
+                JSONObject report = shared(saved, hide.isChecked());
+                if (report != null) {
+                    target.dismiss();
+                    String awards = WthihCore.awards(report);
+                    chat.share(caption(report) + (awards.isEmpty() ? "" : "\n\n" + awards));
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
             }
-            if (kind == 2) {
-                chat.share(caption);
-                return;
-            }
-            if (!report.has("card")) {
-                Toast.makeText(chat.context(), "Для картинки нажми «Разобрать заново»", Toast.LENGTH_LONG).show();
-                return;
-            }
-            Bitmap bitmap = kind == 0
-                    ? WthihCard.board(report, saved.optInt("count"))
-                    : WthihCard.medical(report, patient, saved.optInt("count"));
-            preview(bitmap, caption);
-        } catch (Exception e) {
-            FileLog.e(e);
-            Toast.makeText(chat.context(), "Не получилось сделать картинку", Toast.LENGTH_SHORT).show();
-        }
+        });
+        render[0].run();
+        target.show();
+    }
+
+    private static String caption(JSONObject report) {
+        return "What the hell is here?\n\n" + report.optString("summary");
     }
 
     private void preview(Bitmap bitmap, String caption) {
@@ -282,28 +304,143 @@ public class WthihController {
     }
 
     private void menu() {
-        CharSequence[] items = {"Непрочитанные", "Последние 100", "Последние 500", "За сегодня", "Выбрать даты…", "Сохранённые разборы", "Настройки"};
-        dialog("Что разобрать?", items, which -> {
-            if (which == 0) {
-                if (readMaxId > 0) {
-                    start(WthihRange.unread(readMaxId), false);
-                } else {
-                    Toast.makeText(chat.context(), "Непрочитанных не было", Toast.LENGTH_SHORT).show();
-                }
-            } else if (which == 1) {
+        WthihMenu.show(chat.context(), chat.resources(), readMaxId > 0 ? chat.unread() : 0, which -> {
+            if (which == WthihMenu.UNREAD) {
+                start(WthihRange.unread(readMaxId), false);
+            } else if (which == WthihMenu.LAST_100) {
                 start(WthihRange.last(100), false);
-            } else if (which == 2) {
+            } else if (which == WthihMenu.LAST_500) {
                 start(WthihRange.last(500), false);
-            } else if (which == 3) {
-                Calendar today = Calendar.getInstance();
-                start(WthihRange.dates(startOfDay(today), 0, "За сегодня"), false);
-            } else if (which == 4) {
+            } else if (which == WthihMenu.TODAY) {
+                start(WthihRange.dates(startOfDay(Calendar.getInstance()), 0, "За сегодня"), false);
+            } else if (which == WthihMenu.DATES) {
                 pickDates();
-            } else if (which == 5) {
+            } else if (which == WthihMenu.SAVED) {
                 showSaved();
+            } else if (which == WthihMenu.HALL) {
+                showHall();
+            } else if (which == WthihMenu.VERDICT) {
+                Toast.makeText(chat.context(), "В чате зажми первое сообщение спора → «Разобрать отсюда», потом последнее → «Кто прав? (досюда)»", Toast.LENGTH_LONG).show();
             } else {
                 showSettings(null);
             }
+        });
+    }
+
+    private void showHall() {
+        LinearLayout layout = WthihPaper.column(chat.context());
+        BottomSheet target = WthihPaper.sheet(chat.context(), chat.resources(), layout);
+        WthihPaper.text(layout, "Зал славы", 26, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
+        try {
+            List<JSONObject> people = WthihCore.hall(WthihStore.reports(chatKey()));
+            if (people.isEmpty()) {
+                LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+                WthihPaper.text(page, "Пока пусто. Номинации появляются после новых разборов.", 20, WthihPaper.INK, WthihPaper.hand());
+            }
+            String[] medals = {"🥇", "🥈", "🥉"};
+            for (int i = 0; i < people.size(); i++) {
+                JSONObject person = people.get(i);
+                LinearLayout page = WthihPaper.page(layout, WthihPaper.BADGE);
+                WthihPaper.text(page, (i < medals.length ? medals[i] : "🎖") + "  " + person.optString("name") + " · " + person.optInt("total"),
+                        20, WthihPaper.GOLD, WthihPaper.marck());
+                WthihPaper.text(page, person.optString("titles"), 18, WthihPaper.PAPER, WthihPaper.hand());
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        target.show();
+    }
+
+    public void setRangeVerdict(int messageId) {
+        WthihRange range = WthihRange.between(fromId, messageId);
+        fromId = 0;
+        intro(() -> judge(range));
+    }
+
+    private void judge(WthihRange range) {
+        if (WthihStore.apiKey().isEmpty()) {
+            showSettings(() -> judge(range));
+            return;
+        }
+        Context context = chat.context();
+        LinearLayout layout = WthihPaper.column(context);
+        BottomSheet target = WthihPaper.sheet(context, chat.resources(), layout);
+        final WthihEngine.Job[] job = new WthihEngine.Job[1];
+        job[0] = WthihEngine.verdict(chat.account(), chat.dialogId(), chat.topicId(), range, new WthihEngine.Verdict() {
+            @Override
+            public void onVerdict(JSONObject verdict) {
+                busy(false);
+                if (!destroyed && target.isShowing()) {
+                    showVerdict(layout, target, verdict);
+                } else if (!destroyed) {
+                    Toast.makeText(context, "Вердикт готов: выбери тот же отрывок ещё раз, это бесплатно", Toast.LENGTH_LONG).show();
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                busy(false);
+                layout.removeAllViews();
+                WthihPaper.text(layout, "Не получилось", 22, WthihPaper.RED, WthihPaper.stamp());
+                WthihPaper.text(layout, message, 15, WthihPaper.INK, null);
+            }
+        });
+        if (job[0] == null) {
+            Toast.makeText(context, "Уже разбираю — дождись или отмени", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        busy(true);
+        WthihPaper.text(layout, "Суд удаляется на совещание…", 22, WthihPaper.INK, WthihPaper.hand()).setGravity(android.view.Gravity.CENTER);
+        if (WthihStore.animations()) {
+            layout.addView(WthihAnim.quill(context, WthihPaper.INK), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 92));
+        }
+        WthihPaper.link(layout, "Отменить", () -> {
+            job[0].cancel();
+            busy(false);
+            target.dismiss();
+        });
+        target.show();
+    }
+
+    private void showVerdict(LinearLayout layout, BottomSheet target, JSONObject verdict) {
+        layout.removeAllViews();
+        WthihPaper.text(layout, "Вердикт", 28, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
+        WthihPaper.text(layout, verdict.optString("topic"), 22, WthihPaper.INK, WthihPaper.marck()).setGravity(android.view.Gravity.CENTER);
+        JSONArray sides = verdict.optJSONArray("sides");
+        for (int i = 0; sides != null && i < sides.length(); i++) {
+            JSONObject side = sides.optJSONObject(i);
+            LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+            WthihPaper.text(page, side.optString("name"), 21, WthihPaper.RED, WthihPaper.marck());
+            WthihPaper.text(page, side.optString("position"), 15, WthihPaper.INK, null);
+            JSONArray arguments = side.optJSONArray("arguments");
+            for (int k = 0; arguments != null && k < arguments.length(); k++) {
+                WthihPaper.text(page, "• " + arguments.optString(k), 14, WthihPaper.SOFT, null);
+            }
+        }
+        TextView winner = WthihPaper.text(layout, WthihCore.winnerLine(verdict), 26, WthihPaper.RED, WthihPaper.stamp());
+        winner.setGravity(android.view.Gravity.CENTER);
+        winner.setRotation(-4);
+        winner.setScaleX(2.2f);
+        winner.setScaleY(2.2f);
+        winner.setAlpha(0);
+        winner.animate().scaleX(1).scaleY(1).alpha(1).setStartDelay(300).setDuration(220)
+                .withEndAction(() -> winner.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)).start();
+        LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+        WthihPaper.text(page, verdict.optString("verdict"), 21, WthihPaper.INK, WthihPaper.hand());
+        JSONArray evidence = verdict.optJSONArray("evidence");
+        for (int i = 0; evidence != null && i < evidence.length(); i++) {
+            JSONObject item = evidence.optJSONObject(i);
+            TextView view = WthihPaper.text(layout, "Улика " + (i + 1) + " · " + item.optString("who") + "\n" + item.optString("text"), 13, WthihPaper.INK, null);
+            ((LinearLayout.LayoutParams) view.getLayoutParams()).setMargins(AndroidUtilities.dp(12), AndroidUtilities.dp(3), AndroidUtilities.dp(12), AndroidUtilities.dp(3));
+            view.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(7), AndroidUtilities.dp(10), AndroidUtilities.dp(7));
+            WthihPaper.clickable(view, 0xffefe2c6, 6, () -> {
+                target.dismiss();
+                chat.scrollTo(item.optInt("id"));
+            });
+        }
+        WthihPaper.button(layout, "Отправить текстом", WthihPaper.RED, () -> {
+            target.dismiss();
+            chat.share(WthihCore.verdictText(verdict));
         });
     }
 
@@ -368,6 +505,7 @@ public class WthihController {
                 + "на бесплатном тарифе Google может использовать их для улучшения своих моделей, и их могут видеть проверяющие.");
         info.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         info.setTextColor(Theme.getColor(Theme.key_dialogTextGray3, chat.resources()));
+        info.append("\n\nЗапросов сегодня: " + WthihStore.requestsToday());
         layout.addView(info);
         EditText key = field(context, "Ключ API Gemini", WthihStore.apiKey());
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
