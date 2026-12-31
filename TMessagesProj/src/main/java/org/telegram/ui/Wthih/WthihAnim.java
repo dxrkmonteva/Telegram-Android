@@ -5,6 +5,10 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -110,18 +114,103 @@ final class WthihAnim {
         fullScreen(context, view, 0xff0d0a09, then);
     }
 
-    /** The evidence board assembling itself before the analysis is shown. */
+    /**
+     * The evidence board assembling itself. In winter it stays until tapped: snow settles on it, and a shake
+     * of the phone or a swipe brings it down.
+     */
     static void board(Context context, JSONObject report, int count) {
         WthihBoard board = new WthihBoard(report, count);
+        boolean winter = WthihStore.winter();
+        float[][] tops = board.tops();
+        // Seconds into the scene: of the last frame and of the last shake.
+        float[] now = new float[1];
+        float[] shaken = {-100};
+        android.text.TextPaint hint = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         SceneView view = new SceneView(context, (canvas, width, height, t) -> {
+            now[0] = t;
             float scale = Math.min(width / 1080f, height / 1440f);
+            float since = t - shaken[0];
+            float settled = Math.max(0, Math.min(1, (t - Math.max(board.duration(), shaken[0] + 1.2f)) / 8f));
             canvas.save();
             canvas.translate((width - 1080 * scale) / 2, (height - 1440 * scale) / 2);
             canvas.scale(scale, scale);
+            board.sag = winter ? settled : 0;
             board.draw(canvas, t);
+            if (winter) {
+                WthihWinter.boardSnow(canvas, paint, tops, settled, since, t);
+            }
             canvas.restore();
-        }, board.duration(), board.stampTime());
+            if (winter && t > board.duration()) {
+                hint.setTextSize(AndroidUtilities.dp(13));
+                hint.setColor(0xfffdf8ea);
+                hint.setTextAlign(android.graphics.Paint.Align.CENTER);
+                canvas.drawText("встряхни или смахни снег · тап — закрыть", width / 2f, height - AndroidUtilities.dp(20), hint);
+            }
+        }, winter ? Float.MAX_VALUE : board.duration(), board.stampTime());
+        Runnable shake = () -> {
+            if (now[0] - shaken[0] > 1.5f) {
+                shaken[0] = now[0];
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+        };
+        if (winter) {
+            onShake(view, shake);
+        }
         fullScreen(context, view, 0xf0140d07, null);
+        if (winter) {
+            final float[] down = new float[2];
+            final boolean[] swiped = new boolean[1];
+            view.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                    down[0] = event.getX();
+                    down[1] = event.getY();
+                    swiped[0] = false;
+                } else if (event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                    if (Math.hypot(event.getX() - down[0], event.getY() - down[1]) > AndroidUtilities.dp(32)) {
+                        swiped[0] = true;
+                        shake.run();
+                    }
+                } else if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP && !swiped[0]) {
+                    v.performClick();
+                }
+                return true;
+            });
+        }
+    }
+
+    /** Listens to the accelerometer while the view is on screen. */
+    private static void onShake(View view, Runnable action) {
+        SensorManager sensors = (SensorManager) view.getContext().getSystemService(Context.SENSOR_SERVICE);
+        Sensor sensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (sensor == null) {
+            return;
+        }
+        SensorEventListener listener = new SensorEventListener() {
+            @Override
+            public void onSensorChanged(SensorEvent event) {
+                double force = Math.sqrt(event.values[0] * event.values[0] + event.values[1] * event.values[1]
+                        + event.values[2] * event.values[2]) - SensorManager.GRAVITY_EARTH;
+                if (force > 7) {
+                    action.run();
+                }
+            }
+
+            @Override
+            public void onAccuracyChanged(Sensor s, int accuracy) {
+            }
+        };
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                sensors.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                sensors.unregisterListener(listener);
+            }
+        });
     }
 
     /** The quill writing the title over and over while the analysis runs. */
@@ -170,9 +259,14 @@ final class WthihAnim {
                 float t = WthihStore.animations() ? (SystemClock.uptimeMillis() - started) / 1000f : 100;
                 canvas.save();
                 canvas.scale(getWidth() / 1080f, getWidth() / 1080f);
+                boolean winter = WthihStore.winter();
                 WthihScenes.gauge(canvas, paint, level, swearing, Math.min(t, 6f));
+                if (winter) {
+                    WthihWinter.gaugeIce(canvas, paint, level, t);
+                }
                 canvas.restore();
-                if (t < 6) {
+                // Ice keeps dripping and steaming for as long as the meter is on screen.
+                if (t < 6 || winter && WthihStore.animations()) {
                     postInvalidateOnAnimation();
                 }
             }

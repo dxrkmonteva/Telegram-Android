@@ -114,7 +114,18 @@ final class WthihPaper {
     static void clickable(android.view.View view, int color, int radius, Runnable action) {
         view.setBackground(new LayerDrawable(new android.graphics.drawable.Drawable[]{
                 round(color, radius), Theme.getSelectorDrawable(0x22000000, false)}));
-        view.setOnClickListener(v -> action.run());
+        view.setOnClickListener(v -> once(action));
+    }
+
+    private static long lastClick;
+
+    /** A second tap while the first is still closing a window must not open two of the next one. */
+    static void once(Runnable action) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastClick > 400) {
+            lastClick = now;
+            action.run();
+        }
     }
 
     /** A sheet of paper lying in the folder. */
@@ -143,7 +154,7 @@ final class WthihPaper {
         view.setGravity(Gravity.CENTER);
         view.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
         view.setBackground(Theme.getSelectorDrawable(0x22000000, false));
-        view.setOnClickListener(v -> action.run());
+        view.setOnClickListener(v -> once(action));
         return view;
     }
 

@@ -26,6 +26,9 @@ final class WthihBoard {
 
     static final float DONE = 1000f;
 
+    /** How much the threads sag under snow, 0..1. */
+    float sag;
+
     private static final int INK = 0xff231b14;
     private static final int RED = 0xffc1121f;
     private static final float CARD_W = 396, CARD_H = 228;
@@ -240,6 +243,18 @@ final class WthihBoard {
         return Math.min(height, layout.getHeight());
     }
 
+    /** {left, right, top} of everything snow can settle on once the board is assembled. */
+    float[][] tops() {
+        float[][] tops = new float[n + 2][];
+        tops[0] = new float[]{150, 930, 56};
+        tops[1] = new float[]{100, 790, 1062};
+        for (int i = 0; i < n; i++) {
+            float x = PLACES[n][i][0], y = PLACES[n][i][1];
+            tops[i + 2] = new float[]{x - CARD_W / 2 + 12, x + CARD_W / 2 - 12, y - CARD_H / 2 - 2};
+        }
+        return tops;
+    }
+
     void draw(Canvas canvas, float t) {
         canvas.drawBitmap(cork, 0, 0, null);
 
@@ -263,6 +278,7 @@ final class WthihBoard {
             float ax = pinX(a), ay = pinY(a), bx = pinX(b), by = pinY(b);
             float cx = label == null ? (ax + bx) / 2 : 2 * label.centerX() - (ax + bx) / 2;
             float cy = label == null ? (ay + by) / 2 + 40 : 2 * label.centerY() - (ay + by) / 2;
+            cy += sag * 30;
             Path thread = new Path();
             thread.moveTo(ax, ay);
             // The first part of the curve, so that the thread grows from one pin to the other.
@@ -303,8 +319,9 @@ final class WthihBoard {
             if (label == null || t < linkStart(i) + 0.25f) {
                 continue;
             }
-            box(canvas, label.left, label.top, label.right, label.bottom, RED, 8);
-            text(canvas, labels.get(i), label.left + 6, label.top + 7, label.width() - 12, 34, 24, 0xffffffff, mono);
+            float low = sag * 9;
+            box(canvas, label.left, label.top + low, label.right, label.bottom + low, RED, 8);
+            text(canvas, labels.get(i), label.left + 6, label.top + 7 + low, label.width() - 12, 34, 24, 0xffffffff, mono);
         }
 
         if (awards != null && progress(t, awardsStart(), 0.3f) > 0) {

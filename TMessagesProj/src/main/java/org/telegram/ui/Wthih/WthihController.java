@@ -204,6 +204,9 @@ public class WthihController {
                     image.setAdjustViewBounds(true);
                     image.setImageBitmap(bitmap);
                     image.setOnClickListener(v -> {
+                        if (leaving[0]) {
+                            return;
+                        }
                         leaving[0] = true;
                         target.dismiss();
                         preview(bitmap, caption(report), () -> showShare(saved, back));
@@ -254,7 +257,8 @@ public class WthihController {
                 chat.sendImage(file.getAbsolutePath(), caption);
             }
         });
-        builder.setNegativeButton("Отмена", (d, w) -> back.run());
+        // The button cancels the dialog too, so going back from the button as well would do it twice.
+        builder.setNegativeButton("Отмена", null);
         builder.setOnCancelListener(d -> back.run());
         builder.show();
     }
@@ -324,6 +328,8 @@ public class WthihController {
                 showSaved();
             } else if (which == WthihMenu.HALL) {
                 showHall();
+            } else if (which == WthihMenu.YEAR) {
+                showYear();
             } else if (which == WthihMenu.VERDICT) {
                 Toast.makeText(chat.context(), "В чате зажми первое сообщение спора → «Разобрать отсюда», потом последнее → «Кто прав? (досюда)»", Toast.LENGTH_LONG).show();
             } else {
@@ -355,6 +361,73 @@ public class WthihController {
         }
         returnTo(target, this::menu);
         target.show();
+    }
+
+    /** The year's results from the saved analyses of this chat; January still looks back. */
+    private void showYear() {
+        Calendar now = Calendar.getInstance();
+        int number = now.get(Calendar.YEAR) - (now.get(Calendar.MONTH) == Calendar.JANUARY ? 1 : 0);
+        Calendar edge = Calendar.getInstance();
+        edge.clear();
+        edge.set(number, Calendar.JANUARY, 1);
+        long from = edge.getTimeInMillis();
+        edge.set(Calendar.YEAR, number + 1);
+        LinearLayout layout = WthihPaper.column(chat.context());
+        BottomSheet target = WthihPaper.sheet(chat.context(), chat.resources(), layout);
+        boolean[] leaving = returnTo(target, this::menu);
+        if (WthihStore.winter()) {
+            layout.addView(WthihWinterViews.detective(chat.context()), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 84));
+        }
+        WthihPaper.text(layout, "Дело года " + number, 28, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
+        try {
+            JSONObject year = WthihCore.yearCase(WthihStore.reports(chatKey()), from, edge.getTimeInMillis());
+            if (year == null) {
+                LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+                WthihPaper.text(page, "Дело пустое: в этом чате за год нет ни одного разбора.", 20, WthihPaper.INK, WthihPaper.hand());
+            } else {
+                showYear(layout, year);
+                WthihPaper.button(layout, "Отправить текстом", WthihPaper.RED, () -> {
+                    leaving[0] = true;
+                    target.dismiss();
+                    chat.share(WthihCore.yearText(year, number));
+                });
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        target.show();
+    }
+
+    private void showYear(LinearLayout layout, JSONObject year) throws org.json.JSONException {
+        LinearLayout summary = WthihPaper.page(layout, WthihPaper.PAPER);
+        WthihPaper.text(summary, "Разборов: " + year.getInt("analyses") + "\nСообщений в деле: " + year.getInt("messages")
+                + "\nСредний бардак: " + year.getInt("chaos") + "/10", 15, WthihPaper.INK, WthihPaper.mono());
+        JSONArray people = year.getJSONArray("people");
+        String[] medals = {"Главный обвиняемый", "Соучастник", "Проходил мимо"};
+        for (int i = 0; i < people.length(); i++) {
+            JSONObject person = people.getJSONObject(i);
+            LinearLayout page = WthihPaper.page(layout, WthihPaper.BADGE);
+            WthihPaper.text(page, medals[i], 14, WthihPaper.GOLD, WthihPaper.stamp());
+            WthihPaper.text(page, person.getString("name") + " · " + person.getInt("total"), 22, WthihPaper.PAPER, WthihPaper.marck());
+            WthihPaper.text(page, person.getString("titles"), 17, WthihPaper.PAPER, WthihPaper.hand());
+        }
+        JSONObject worst = year.getJSONObject("worst");
+        LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+        WthihPaper.text(page, "Худший день · " + LocaleController.formatDateTime(worst.optLong("created") / 1000, false)
+                + " · " + worst.getJSONObject("report").optInt("chaos") + "/10", 15, WthihPaper.RED, WthihPaper.stamp());
+        WthihPaper.text(page, worst.getJSONObject("report").optString("summary"), 20, WthihPaper.INK, WthihPaper.hand());
+        String[][] lists = {{"diagnoses", "Диагнозы года"}, {"headlines", "Заголовки года"}};
+        for (String[] list : lists) {
+            JSONArray values = year.getJSONArray(list[0]);
+            if (values.length() == 0) {
+                continue;
+            }
+            LinearLayout sheetOfPaper = WthihPaper.page(layout, WthihPaper.PAPER);
+            WthihPaper.text(sheetOfPaper, list[1], 17, WthihPaper.RED, WthihPaper.stamp());
+            for (int i = 0; i < values.length(); i++) {
+                WthihPaper.text(sheetOfPaper, "• " + values.getString(i), 19, WthihPaper.INK, WthihPaper.hand());
+            }
+        }
     }
 
     public void setRangeVerdict(int messageId) {
@@ -541,6 +614,8 @@ public class WthihController {
         layout.addView(animations);
         CheckBox introAlways = checkBox(context, "Заставка при каждом открытии", WthihStore.introAlways());
         layout.addView(introAlways);
+        CheckBox winter = checkBox(context, "Зима ❄️ (иней, сыщик, следы, снег)", WthihStore.winter());
+        layout.addView(winter);
         AlertDialog.Builder builder = new AlertDialog.Builder(context, chat.resources());
         builder.setTitle("What the hell is here?");
         builder.setView(layout);
@@ -553,6 +628,7 @@ public class WthihController {
                     .putBoolean("swearing", swearing.isChecked())
                     .putBoolean("animations", animations.isChecked())
                     .putBoolean("intro_always", introAlways.isChecked())
+                    .putBoolean("winter", winter.isChecked())
                     .apply();
             if (then != null && !WthihStore.apiKey().isEmpty()) {
                 then.run();

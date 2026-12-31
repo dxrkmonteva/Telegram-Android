@@ -13,7 +13,7 @@ import org.telegram.ui.Components.LayoutHelper;
 /** "What to analyse?" as big tiles; unread messages come first, with their number. */
 final class WthihMenu {
 
-    static final int UNREAD = 0, LAST_100 = 1, LAST_500 = 2, TODAY = 3, DATES = 4, SAVED = 5, HALL = 6, VERDICT = 7, SETTINGS = 8;
+    static final int UNREAD = 0, LAST_100 = 1, LAST_500 = 2, TODAY = 3, DATES = 4, SAVED = 5, HALL = 6, VERDICT = 7, SETTINGS = 8, YEAR = 9;
 
     private static final String[][] TILES = {
             {"💯", "Последние 100"}, {"📚", "Последние 500"}, {"☀️", "За сегодня"}, {"📅", "Выбрать даты"},
@@ -30,6 +30,9 @@ final class WthihMenu {
     static void show(Context context, Theme.ResourcesProvider resources, int unread, OnPick onPick) {
         LinearLayout content = WthihPaper.column(context);
         BottomSheet sheet = WthihPaper.sheet(context, resources, content);
+        if (WthihStore.winter()) {
+            content.addView(WthihWinterViews.detective(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 84));
+        }
         WthihPaper.text(content, "Что разобрать?", 24, WthihPaper.INK, WthihPaper.stamp()).setGravity(Gravity.CENTER);
 
         TextView first = WthihPaper.text(content,
@@ -65,6 +68,12 @@ final class WthihMenu {
                 onPick.pick(index);
             });
             row.addView(tile, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.FILL_VERTICAL, 4, 4, 4, 4));
+        }
+        if (WthihStore.winter()) {
+            WthihPaper.button(content, "🎄 Дело года", WthihPaper.BADGE, () -> {
+                sheet.dismiss();
+                onPick.pick(YEAR);
+            });
         }
         WthihPaper.text(content, "Запросов к Gemini сегодня: " + WthihStore.requestsToday(), 12, WthihPaper.SOFT, WthihPaper.mono())
                 .setGravity(Gravity.CENTER);

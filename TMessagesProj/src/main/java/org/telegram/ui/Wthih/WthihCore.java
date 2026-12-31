@@ -540,6 +540,81 @@ public final class WthihCore {
         return result;
     }
 
+    /**
+     * "The case of the year" from analyses already saved, created in [from, to) milliseconds;
+     * null when there are none. Nothing is sent anywhere.
+     */
+    public static JSONObject yearCase(List<JSONObject> reports, long from, long to) throws JSONException {
+        List<JSONObject> year = new ArrayList<>();
+        for (JSONObject saved : reports) {
+            long created = saved.optLong("created");
+            if (created >= from && created < to && saved.optJSONObject("report") != null) {
+                year.add(saved);
+            }
+        }
+        java.util.Collections.sort(year, (a, b) -> Long.compare(b.optLong("created"), a.optLong("created")));
+        Set<String> ranges = new HashSet<>();
+        int analyses = 0, messages = 0, total = 0;
+        JSONObject worst = null;
+        Set<String> diagnoses = new java.util.LinkedHashSet<>(), headlines = new java.util.LinkedHashSet<>();
+        for (JSONObject saved : year) {
+            JSONArray range = saved.optJSONArray("range");
+            if (range != null && !ranges.add(range.toString())) {
+                continue;
+            }
+            JSONObject report = saved.getJSONObject("report");
+            analyses++;
+            messages += saved.optInt("count");
+            total += report.optInt("chaos", 1);
+            if (worst == null || report.optInt("chaos", 1) > worst.getJSONObject("report").optInt("chaos", 1)) {
+                worst = saved;
+            }
+            JSONObject card = report.optJSONObject("card");
+            if (card != null) {
+                if (diagnoses.size() < 4 && !card.optString("diagnosis").isEmpty()) {
+                    diagnoses.add(card.optString("diagnosis"));
+                }
+                if (headlines.size() < 4 && !card.optString("headline").isEmpty()) {
+                    headlines.add(card.optString("headline"));
+                }
+            }
+        }
+        if (analyses == 0) {
+            return null;
+        }
+        JSONArray people = new JSONArray();
+        List<JSONObject> hall = hall(year);
+        for (int i = 0; i < hall.size() && i < 3; i++) {
+            people.put(hall.get(i));
+        }
+        return new JSONObject().put("analyses", analyses).put("messages", messages)
+                .put("chaos", Math.round(total / (float) analyses))
+                .put("worst", worst).put("people", people)
+                .put("diagnoses", new JSONArray(diagnoses)).put("headlines", new JSONArray(headlines));
+    }
+
+    /** The case of the year as a message. */
+    public static String yearText(JSONObject year, int number) {
+        StringBuilder b = new StringBuilder("🎄 Дело года " + number + "\n\nРазборов: " + year.optInt("analyses")
+                + " · сообщений: " + year.optInt("messages") + "\nСредний бардак: " + year.optInt("chaos") + "/10");
+        JSONArray people = year.optJSONArray("people");
+        if (people != null && people.length() > 0) {
+            b.append("\n\nГлавный обвиняемый: ").append(people.optJSONObject(0).optString("name"));
+        }
+        list(b, "Диагнозы года", year.optJSONArray("diagnoses"));
+        list(b, "Заголовки года", year.optJSONArray("headlines"));
+        return b.toString();
+    }
+
+    private static void list(StringBuilder b, String title, JSONArray values) {
+        if (values != null && values.length() > 0) {
+            b.append("\n\n").append(title).append(':');
+            for (int i = 0; i < values.length(); i++) {
+                b.append("\n• ").append(values.optString(i));
+            }
+        }
+    }
+
     public static JSONObject verdictSchema() throws JSONException {
         JSONObject string = new JSONObject().put("type", "STRING");
         JSONObject side = new JSONObject().put("type", "OBJECT")

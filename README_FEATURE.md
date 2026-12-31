@@ -32,3 +32,12 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 - "Who is right?": mark an argument from the message menu and get a verdict (one request).
 - Hall of fame: nominations counted over the saved analyses of a chat.
 - A counter of Gemini requests sent today.
+
+## Winter (switch in the settings)
+
+- Frost over a newly opened case, wiped with a finger.
+- A little detective walks along the top of the folder; tap him.
+- While the analysis runs he follows footprints and digs a clue out of each snowdrift.
+- Ice on the chaos meter: a calm needle freezes, a high one melts the icicles; a thermometer beside it.
+- Snow settles on the evidence board; shake the phone or swipe to bring it down.
+- "Case of the year": totals from the saved analyses of a chat, no requests to Gemini.

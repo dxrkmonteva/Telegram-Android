@@ -5,6 +5,7 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -61,6 +62,35 @@ class WthihSheet {
     };
     private static final String[] QUESTIONS = {"Кто это начал?", "Что в итоге решили?", "Кто слился?", "Что от меня хотят?"};
 
+    private WthihWinterViews.Trail trail;
+    private View frost;
+
+    private void thaw() {
+        if (frost != null) {
+            ((ViewGroup) frost.getParent()).removeView(frost);
+            frost = null;
+        }
+    }
+
+    /** Ice over the case the first time it is opened; it lies under the closing cross. */
+    private void freeze(JSONObject saved) {
+        thaw();
+        String key = saved.optString("key") + saved.optLong("created");
+        if (!WthihStore.winter() || WthihWinterViews.thawed.contains(key)) {
+            return;
+        }
+        ViewGroup frame = (ViewGroup) content.getParent().getParent();
+        frost = new WthihWinterViews.Frost(context, key);
+        frame.addView(frost, frame.getChildCount() - 1,
+                LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+    }
+
+    private void visitor() {
+        if (WthihStore.winter()) {
+            content.addView(WthihWinterViews.detective(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 84));
+        }
+    }
+
     private void title() {
         TextView title = WthihPaper.text(content, TITLE, 30, WthihPaper.INK, WthihPaper.gothic());
         title.setGravity(Gravity.CENTER);
@@ -68,10 +98,17 @@ class WthihSheet {
 
     void showProgress(String value) {
         content.removeAllViews();
+        thaw();
         if (WthihStore.animations()) {
             content.addView(WthihAnim.quill(context, WthihPaper.INK), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 92));
         } else {
             title();
+        }
+        trail = null;
+        if (WthihStore.winter()) {
+            trail = new WthihWinterViews.Trail(context);
+            trail.status(value);
+            content.addView(trail, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 12, 4, 12, 4));
         }
         LinearLayout page = WthihPaper.page(content, WthihPaper.PAPER);
         status = WthihPaper.text(page, value, 14, WthihPaper.SOFT, WthihPaper.mono());
@@ -98,11 +135,15 @@ class WthihSheet {
     void setStatus(String value) {
         if (status != null) {
             status.setText(value);
+            if (trail != null) {
+                trail.status(value);
+            }
         }
     }
 
     void showError(String message) {
         content.removeAllViews();
+        thaw();
         status = null;
         title();
         LinearLayout page = WthihPaper.page(content, WthihPaper.PAPER);
@@ -129,6 +170,8 @@ class WthihSheet {
             showError("Сохранённый разбор повреждён.");
             return;
         }
+        freeze(saved);
+        visitor();
         title();
         String info = saved.optString("label") + " · сообщений: " + saved.optInt("count")
                 + (fromCache ? "\nсохранённый разбор от " + LocaleController.formatDateTime(saved.optLong("created") / 1000, false) : "");
@@ -166,6 +209,10 @@ class WthihSheet {
         }
 
         WthihPaper.button(content, "Поделиться", WthihPaper.RED, () -> actions.share(saved));
+        if (report.has("card")) {
+            WthihPaper.link(content, "🧷 Открыть доску улик",
+                    () -> WthihAnim.board(context, report, saved.optInt("count")));
+        }
 
         JSONObject sources = saved.optJSONObject("sources");
         for (String[] section : WthihCore.SECTIONS) {

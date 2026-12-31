@@ -67,6 +67,10 @@ final class WthihStore {
         return prefs().getBoolean("animations", true);
     }
 
+    static boolean winter() {
+        return prefs().getBoolean("winter", true);
+    }
+
     static boolean introAlways() {
         return prefs().getBoolean("intro_always", false);
     }
