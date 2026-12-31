@@ -1268,6 +1268,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_WTHIH_FROM = 200;
     public final static int OPTION_WTHIH_TO = 201;
     public final static int OPTION_WTHIH_VERDICT = 202;
+    public final static int OPTION_WTHIH_LIE = 203;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -31191,6 +31192,9 @@ public class ChatActivity extends BaseFragment implements
                     items.add("Разобрать отсюда");
                     options.add(OPTION_WTHIH_FROM);
                     icons.add(R.drawable.msg_info);
+                    items.add(wthih.lieTitle());
+                    options.add(OPTION_WTHIH_LIE);
+                    icons.add(R.drawable.msg_info);
                 }
             }
 
@@ -34074,6 +34078,12 @@ public class ChatActivity extends BaseFragment implements
             case OPTION_WTHIH_TO: {
                 if (wthih != null) {
                     wthih.setRangeEnd(selectedObject.getId());
+                }
+                break;
+            }
+            case OPTION_WTHIH_LIE: {
+                if (wthih != null) {
+                    wthih.checkLie(selectedObject.getId());
                 }
                 break;
             }

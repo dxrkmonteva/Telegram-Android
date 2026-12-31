@@ -1,6 +1,5 @@
 package org.telegram.ui.Wthih;
 
-import android.app.DatePickerDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.text.InputType;
@@ -61,6 +60,28 @@ public class WthihController {
     public WthihController(Chat chat, int readMaxId) {
         this.chat = chat;
         this.readMaxId = readMaxId;
+        this.extras = new WthihExtras(this, chat);
+    }
+
+    private final WthihExtras extras;
+
+    boolean destroyed() {
+        return destroyed;
+    }
+
+    /** What the message menu calls the joke lie detector. */
+    public String lieTitle() {
+        return WthihStore.swearing() ? "Детектор пиздежа" : "Детектор лжи";
+    }
+
+    public void checkLie(int messageId) {
+        intro(() -> extras.lie(messageId));
+    }
+
+    void goBack(Runnable back) {
+        if (!destroyed) {
+            back.run();
+        }
     }
 
     public void attach(FrameLayout parent, int index) {
@@ -117,7 +138,7 @@ public class WthihController {
         showMenu();
     }
 
-    private void busy(boolean value) {
+    void busy(boolean value) {
         if (button != null) {
             button.setBusy(value);
         }
@@ -243,7 +264,7 @@ public class WthihController {
         return "What the hell is here?\n\n" + report.optString("summary");
     }
 
-    private void preview(Bitmap bitmap, String caption, Runnable back) {
+    void preview(Bitmap bitmap, String caption, Runnable back) {
         ImageView image = new ImageView(chat.context());
         image.setAdjustViewBounds(true);
         image.setMaxHeight((int) (AndroidUtilities.displaySize.y * 0.55f));
@@ -263,7 +284,7 @@ public class WthihController {
         builder.show();
     }
 
-    private String chatKey() {
+    String chatKey() {
         return WthihEngine.chatKey(chat.account(), chat.dialogId(), chat.topicId());
     }
 
@@ -292,12 +313,8 @@ public class WthihController {
         }
     }
 
-    private interface OnDay {
-        void pick(Calendar day);
-    }
-
     /** Runs back once the window is closed, unless destroyed or the returned flag was set first. */
-    private boolean[] returnTo(BottomSheet window, Runnable back) {
+    boolean[] returnTo(BottomSheet window, Runnable back) {
         final boolean[] leaving = new boolean[1];
         window.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> {
             if (!leaving[0] && !destroyed) {
@@ -324,6 +341,10 @@ public class WthihController {
                 start(WthihRange.dates(startOfDay(Calendar.getInstance()), 0, "За сегодня"), false);
             } else if (which == WthihMenu.DATES) {
                 pickDates();
+            } else if (which == WthihMenu.DOSSIER) {
+                extras.dossier(this::menu);
+            } else if (which == WthihMenu.PREDICT) {
+                extras.predictions(this::menu);
             } else if (which == WthihMenu.SAVED) {
                 showSaved();
             } else if (which == WthihMenu.HALL) {
@@ -375,9 +396,6 @@ public class WthihController {
         LinearLayout layout = WthihPaper.column(chat.context());
         BottomSheet target = WthihPaper.sheet(chat.context(), chat.resources(), layout);
         boolean[] leaving = returnTo(target, this::menu);
-        if (WthihStore.winter()) {
-            layout.addView(WthihWinterViews.detective(chat.context()), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 84));
-        }
         WthihPaper.text(layout, "Дело года " + number, 28, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
         try {
             JSONObject year = WthihCore.yearCase(WthihStore.reports(chatKey()), from, edge.getTimeInMillis());
@@ -386,7 +404,13 @@ public class WthihController {
                 WthihPaper.text(page, "Дело пустое: в этом чате за год нет ни одного разбора.", 20, WthihPaper.INK, WthihPaper.hand());
             } else {
                 showYear(layout, year);
-                WthihPaper.button(layout, "Отправить текстом", WthihPaper.RED, () -> {
+                WthihPaper.button(layout, "Отправить картинкой", WthihPaper.RED, () -> {
+                    Bitmap bitmap = WthihCard.year(year, number, chat.title());
+                    leaving[0] = true;
+                    target.dismiss();
+                    preview(bitmap, "🎄 Дело года " + number, this::showYear);
+                });
+                WthihPaper.button(layout, "Отправить текстом", WthihPaper.BADGE, () -> {
                     leaving[0] = true;
                     target.dismiss();
                     chat.share(WthihCore.yearText(year, number));
@@ -532,28 +556,13 @@ public class WthihController {
         return (int) (c.getTimeInMillis() / 1000);
     }
 
-    private void pickDate(String title, OnDay picked) {
-        Calendar now = Calendar.getInstance();
-        DatePickerDialog dialog = new DatePickerDialog(chat.context(), (view, year, month, day) -> {
-            Calendar c = Calendar.getInstance();
-            c.set(year, month, day);
-            picked.pick(c);
-        }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH));
-        dialog.getDatePicker().setMaxDate(System.currentTimeMillis());
-        dialog.setTitle(title);
-        dialog.setOnCancelListener(d -> menu());
-        dialog.show();
-    }
-
     private void pickDates() {
-        pickDate("С какого дня", from -> pickDate("По какой день", to -> {
-            Calendar a = from.after(to) ? to : from;
-            Calendar b = from.after(to) ? from : to;
-            Calendar end = (Calendar) b.clone();
+        extras.calendar(this::menu, (from, to) -> {
+            Calendar end = (Calendar) to.clone();
             end.add(Calendar.DAY_OF_MONTH, 1);
-            String label = android.text.format.DateFormat.format("dd.MM", a) + " – " + android.text.format.DateFormat.format("dd.MM", b);
-            start(WthihRange.dates(startOfDay(a), startOfDay(end), label), false);
-        }));
+            String label = android.text.format.DateFormat.format("dd.MM", from) + " – " + android.text.format.DateFormat.format("dd.MM", to);
+            start(WthihRange.dates(startOfDay(from), startOfDay(end), label), false);
+        });
     }
 
     private void showSaved() {
@@ -587,7 +596,7 @@ public class WthihController {
         WthihEngine.checkOutdated(chat.account(), chat.dialogId(), chat.topicId(), report, target::markOutdated);
     }
 
-    private void showSettings(Runnable then) {
+    void showSettings(Runnable then) {
         Context context = chat.context();
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -614,7 +623,7 @@ public class WthihController {
         layout.addView(animations);
         CheckBox introAlways = checkBox(context, "Заставка при каждом открытии", WthihStore.introAlways());
         layout.addView(introAlways);
-        CheckBox winter = checkBox(context, "Зима ❄️ (иней, сыщик, следы, снег)", WthihStore.winter());
+        CheckBox winter = checkBox(context, "Зима ❄️ (иней и снег)", WthihStore.winter());
         layout.addView(winter);
         AlertDialog.Builder builder = new AlertDialog.Builder(context, chat.resources());
         builder.setTitle("What the hell is here?");

@@ -259,8 +259,88 @@ final class WthihEngine {
 
     static final int VERDICT_LIMIT = 300;
 
-    /** Judges the argument in a range: one request, remembered for the same messages. */
+    /** One request about the messages of a range. */
+    private interface Request {
+        String prompt(List<WthihCore.Msg> messages, String transcript, String style) throws Exception;
+        JSONObject schema() throws Exception;
+        JSONObject clean(JSONObject answer, List<WthihCore.Msg> messages) throws Exception;
+    }
+
+    /** Judges the argument in a range. */
     static Job verdict(int account, long dialogId, long topicId, WthihRange range, Verdict callback) {
+        return single(account, dialogId, topicId, range, "verdict", new Request() {
+            @Override
+            public String prompt(List<WthihCore.Msg> messages, String transcript, String style) throws Exception {
+                if (messages.size() > VERDICT_LIMIT) {
+                    throw new IOException("Слишком длинный спор: " + messages.size() + " сообщений, а можно до " + VERDICT_LIMIT + ".");
+                }
+                return WthihCore.verdictPrompt(transcript, style);
+            }
+
+            @Override
+            public JSONObject schema() throws Exception {
+                return WthihCore.verdictSchema();
+            }
+
+            @Override
+            public JSONObject clean(JSONObject answer, List<WthihCore.Msg> messages) throws Exception {
+                return WthihCore.cleanVerdict(answer, messages);
+            }
+        }, false, callback);
+    }
+
+    /** The joke lie detector on one message; the few messages before it are its context. */
+    static Job lie(int account, long dialogId, long topicId, int messageId, Verdict callback) {
+        WthihRange range = new WthihRange();
+        range.toId = messageId;
+        range.maxCount = 15;
+        return single(account, dialogId, topicId, range, "lie", new Request() {
+            @Override
+            public String prompt(List<WthihCore.Msg> messages, String transcript, String style) throws Exception {
+                if (messages.get(messages.size() - 1).id != messageId) {
+                    throw new IOException("В этом сообщении нечего проверять.");
+                }
+                return WthihCore.liePrompt(transcript, messageId, style);
+            }
+
+            @Override
+            public JSONObject schema() throws Exception {
+                return WthihCore.lieSchema();
+            }
+
+            @Override
+            public JSONObject clean(JSONObject answer, List<WthihCore.Msg> messages) throws Exception {
+                WthihCore.Msg checked = messages.get(messages.size() - 1);
+                return WthihCore.cleanLie(answer).put("who", checked.sender).put("quote", checked.text);
+            }
+        }, false, callback);
+    }
+
+    /** New Year predictions from the latest messages. */
+    static Job predictions(int account, long dialogId, long topicId, int year, Verdict callback) {
+        return single(account, dialogId, topicId, WthihRange.last(300), "predictions" + year, new Request() {
+            @Override
+            public String prompt(List<WthihCore.Msg> messages, String transcript, String style) {
+                return WthihCore.predictionPrompt(transcript, year, style);
+            }
+
+            @Override
+            public JSONObject schema() throws Exception {
+                return WthihCore.predictionSchema();
+            }
+
+            @Override
+            public JSONObject clean(JSONObject answer, List<WthihCore.Msg> messages) throws Exception {
+                return WthihCore.cleanPredictions(answer, messages);
+            }
+        }, true, callback);
+    }
+
+    /**
+     * Runs a request and remembers the answer for the same messages; fresh asks again anyway.
+     * Returns null when something is already running for this chat.
+     */
+    private static Job single(int account, long dialogId, long topicId, WthihRange range, String kind, Request request, boolean fresh, Verdict callback) {
         String chatKey = chatKey(account, dialogId, topicId);
         if (jobs.containsKey(chatKey)) {
             return null;
@@ -273,25 +353,23 @@ final class WthihEngine {
         executor.execute(() -> {
             try {
                 List<WthihCore.Msg> messages = WthihLoader.load(account, dialogId, topicId, range, job.cancelled).messages;
-                if (messages.size() > VERDICT_LIMIT) {
-                    throw new IOException("Слишком длинный спор: " + messages.size() + " сообщений, а можно до " + VERDICT_LIMIT + ".");
-                }
                 if (messages.isEmpty()) {
                     throw new IOException("В этом диапазоне нет сообщений.");
                 }
                 String transcript = WthihCore.transcript(messages);
-                String cacheKey = WthihCore.sha256("verdict\n" + model + "\n" + style + transcript);
-                JSONObject cached = WthihStore.block(cacheKey);
+                String cacheKey = WthihCore.sha256(kind + "\n" + model + "\n" + style + transcript);
+                JSONObject cached = fresh ? null : WthihStore.block(cacheKey);
                 if (cached == null) {
-                    String answer = job.gemini.generate(key, model, WthihCore.verdictPrompt(transcript, style), WthihCore.verdictSchema());
-                    cached = WthihCore.cleanVerdict(new JSONObject(answer), messages);
+                    String prompt = request.prompt(messages, transcript, style);
+                    String answer = job.gemini.generate(key, model, prompt, request.schema());
+                    cached = request.clean(new JSONObject(answer), messages);
                     WthihStore.saveBlock(cacheKey, cached);
                 }
-                final JSONObject verdict = cached;
+                final JSONObject result = cached;
                 AndroidUtilities.runOnUIThread(() -> {
                     jobs.remove(chatKey, job);
                     if (!job.cancelled.get()) {
-                        callback.onVerdict(verdict);
+                        callback.onVerdict(result);
                     }
                 });
             } catch (Exception e) {
@@ -306,6 +384,29 @@ final class WthihEngine {
             }
         });
         return job;
+    }
+
+    interface Loaded {
+        /** null when the history could not be read. */
+        void onMessages(List<WthihCore.Msg> messages);
+    }
+
+    /** Reads history from Telegram only; nothing goes to the model. */
+    static void history(int account, long dialogId, long topicId, int count, AtomicBoolean cancelled, Loaded callback) {
+        executor.execute(() -> {
+            List<WthihCore.Msg> messages = null;
+            try {
+                messages = WthihLoader.load(account, dialogId, topicId, WthihRange.last(count), cancelled).messages;
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            final List<WthihCore.Msg> result = messages;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!cancelled.get()) {
+                    callback.onMessages(result);
+                }
+            });
+        });
     }
 
     /** Answers a question about an analysed range; repeated questions come from the saved report. */

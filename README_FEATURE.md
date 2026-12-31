@@ -35,9 +35,14 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 
 ## Winter (switch in the settings)
 
-- Frost over a newly opened case, wiped with a finger.
-- A little detective walks along the top of the folder; tap him.
-- While the analysis runs he follows footprints and digs a clue out of each snowdrift.
-- Ice on the chaos meter: a calm needle freezes, a high one melts the icicles; a thermometer beside it.
-- Snow settles on the evidence board; shake the phone or swipe to bring it down.
-- "Case of the year": totals from the saved analyses of a chat, no requests to Gemini.
+- Frost over a freshly made case, wiped with a finger.
+- Snow settles on the evidence board; shake or swipe to clear it.
+- Ice and steam on the chaos meter.
+- "The case of the year", counted from saved analyses; can be sent as a picture or text.
+
+## Extras
+
+- Own calendar for picking a date range.
+- Personal file on a participant: counted on the phone from the last 1000 messages.
+- New Year predictions: one request, saved on the phone and reopened for free.
+- Joke lie detector in the message menu: one request per message, cached.

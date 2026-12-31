@@ -13,12 +13,15 @@ import org.telegram.ui.Components.LayoutHelper;
 /** "What to analyse?" as big tiles; unread messages come first, with their number. */
 final class WthihMenu {
 
-    static final int UNREAD = 0, LAST_100 = 1, LAST_500 = 2, TODAY = 3, DATES = 4, SAVED = 5, HALL = 6, VERDICT = 7, SETTINGS = 8, YEAR = 9;
+    static final int UNREAD = 0, LAST_100 = 1, LAST_500 = 2, TODAY = 3, DATES = 4, SAVED = 5, HALL = 6, VERDICT = 7, SETTINGS = 8, YEAR = 9, DOSSIER = 10, PREDICT = 11;
 
     private static final String[][] TILES = {
             {"💯", "Последние 100"}, {"📚", "Последние 500"}, {"☀️", "За сегодня"}, {"📅", "Выбрать даты"},
-            {"🗂", "Сохранённые"}, {"🏆", "Зал славы"}, {"⚖️", "Кто прав?"}, {"⚙️", "Настройки"},
+            {"🗂", "Сохранённые"}, {"🏆", "Зал славы"}, {"📇", "Досье"}, {"🔮", "Предсказания"},
+            {"⚖️", "Кто прав?"}, {"⚙️", "Настройки"},
     };
+    /** What each tile picks, in the order of TILES. */
+    private static final int[] PICKS = {LAST_100, LAST_500, TODAY, DATES, SAVED, HALL, DOSSIER, PREDICT, VERDICT, SETTINGS};
 
     interface OnPick {
         void pick(int index);
@@ -30,9 +33,6 @@ final class WthihMenu {
     static void show(Context context, Theme.ResourcesProvider resources, int unread, OnPick onPick) {
         LinearLayout content = WthihPaper.column(context);
         BottomSheet sheet = WthihPaper.sheet(context, resources, content);
-        if (WthihStore.winter()) {
-            content.addView(WthihWinterViews.detective(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 84));
-        }
         WthihPaper.text(content, "Что разобрать?", 24, WthihPaper.INK, WthihPaper.stamp()).setGravity(Gravity.CENTER);
 
         TextView first = WthihPaper.text(content,
@@ -55,7 +55,7 @@ final class WthihMenu {
                 row.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
                 content.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }
-            final int index = i + 1;
+            final int index = PICKS[i];
             TextView tile = new TextView(context);
             tile.setText(TILES[i][0] + "\n" + TILES[i][1]);
             tile.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);

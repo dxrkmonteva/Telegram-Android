@@ -62,7 +62,6 @@ class WthihSheet {
     };
     private static final String[] QUESTIONS = {"Кто это начал?", "Что в итоге решили?", "Кто слился?", "Что от меня хотят?"};
 
-    private WthihWinterViews.Trail trail;
     private View frost;
 
     private void thaw() {
@@ -72,23 +71,16 @@ class WthihSheet {
         }
     }
 
-    /** Ice over the case the first time it is opened; it lies under the closing cross. */
-    private void freeze(JSONObject saved) {
+    /** Ice over a fresh analysis; it lies under the closing cross. */
+    private void freeze(boolean fromCache) {
         thaw();
-        String key = saved.optString("key") + saved.optLong("created");
-        if (!WthihStore.winter() || WthihWinterViews.thawed.contains(key)) {
+        if (fromCache || !WthihStore.winter()) {
             return;
         }
         ViewGroup frame = (ViewGroup) content.getParent().getParent();
-        frost = new WthihWinterViews.Frost(context, key);
+        frost = new WthihWinterViews.Frost(context);
         frame.addView(frost, frame.getChildCount() - 1,
                 LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-    }
-
-    private void visitor() {
-        if (WthihStore.winter()) {
-            content.addView(WthihWinterViews.detective(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 84));
-        }
     }
 
     private void title() {
@@ -103,12 +95,6 @@ class WthihSheet {
             content.addView(WthihAnim.quill(context, WthihPaper.INK), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 92));
         } else {
             title();
-        }
-        trail = null;
-        if (WthihStore.winter()) {
-            trail = new WthihWinterViews.Trail(context);
-            trail.status(value);
-            content.addView(trail, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 12, 4, 12, 4));
         }
         LinearLayout page = WthihPaper.page(content, WthihPaper.PAPER);
         status = WthihPaper.text(page, value, 14, WthihPaper.SOFT, WthihPaper.mono());
@@ -135,9 +121,6 @@ class WthihSheet {
     void setStatus(String value) {
         if (status != null) {
             status.setText(value);
-            if (trail != null) {
-                trail.status(value);
-            }
         }
     }
 
@@ -170,8 +153,7 @@ class WthihSheet {
             showError("Сохранённый разбор повреждён.");
             return;
         }
-        freeze(saved);
-        visitor();
+        freeze(fromCache);
         title();
         String info = saved.optString("label") + " · сообщений: " + saved.optInt("count")
                 + (fromCache ? "\nсохранённый разбор от " + LocaleController.formatDateTime(saved.optLong("created") / 1000, false) : "");
@@ -272,14 +254,14 @@ class WthihSheet {
             LinearLayout block = WthihPaper.column(context);
             answers.addView(block, 0, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 4));
             WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
-            TextView answer = WthihPaper.text(block, "Листаю дело…", 20, WthihPaper.INK, WthihPaper.hand());
+            TextView answer = WthihPaper.text(block, "Листаю дело…", 15, WthihPaper.INK, WthihPaper.mono());
             actions.ask(saved, question, (value, ok, evidence) -> {
                 asking[0] = false;
-                answer.setText(value);
-                answer.setTextIsSelectable(true);
                 if (ok) {
                     input.setText("");
-                    evidence(block, evidence);
+                    type(answer, value, () -> evidence(block, evidence));
+                } else {
+                    answer.setText(value);
                 }
             });
         };
@@ -300,6 +282,48 @@ class WthihSheet {
             });
             chips.addView(chip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 4, 2, 4, 2));
         }
+    }
+
+    /** Prints an answer the way a typewriter would; a tap prints the rest at once. */
+    private static void type(TextView view, String value, Runnable done) {
+        if (!WthihStore.animations()) {
+            view.setText(value);
+            view.setTextIsSelectable(true);
+            done.run();
+            return;
+        }
+        final int[] shown = {0};
+        final boolean[] finished = {false};
+        final int step = Math.max(1, value.length() / 220);
+        Runnable finish = () -> {
+            if (!finished[0]) {
+                finished[0] = true;
+                view.setText(value);
+                view.setOnClickListener(null);
+                view.setTextIsSelectable(true);
+                done.run();
+            }
+        };
+        view.setOnClickListener(v -> finish.run());
+        new Runnable() {
+            @Override
+            public void run() {
+                if (finished[0]) {
+                    return;
+                }
+                shown[0] += step;
+                if (shown[0] >= value.length() || !view.isAttachedToWindow()) {
+                    finish.run();
+                    return;
+                }
+                view.setText(value.substring(0, shown[0]) + "▌");
+                if (shown[0] % (step * 3) < step) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                }
+                char last = value.charAt(shown[0] - 1);
+                view.postDelayed(this, last == '.' || last == '!' || last == '?' ? 220 : 28);
+            }
+        }.run();
     }
 
     /** The quoted messages an answer stands on; a tap opens the message. */
