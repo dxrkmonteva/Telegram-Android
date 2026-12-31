@@ -57,17 +57,34 @@ final class WthihPaper {
         return layout;
     }
 
-    /** A folder-coloured bottom sheet around the given column; not shown yet. */
+    /**
+     * A folder-coloured bottom sheet around the given column; not shown yet. Scrolling never drags it
+     * closed: it closes by the cross, the back gesture or a tap outside.
+     */
     static BottomSheet sheet(Context context, Theme.ResourcesProvider resources, LinearLayout content) {
-        BottomSheet sheet = new BottomSheet(context, true, resources);
-        sheet.setAllowNestedScroll(true);
-        content.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(18));
+        BottomSheet sheet = new BottomSheet(context, true, resources) {
+            {
+                // Not through the setter: the view it touches does not exist before show().
+                allowNestedScroll = false;
+            }
+        };
+        sheet.setCanDismissWithSwipe(false);
+        content.setPadding(0, AndroidUtilities.dp(34), 0, AndroidUtilities.dp(18));
         NestedScrollView scroll = new NestedScrollView(context);
         scroll.addView(content);
         // A full-height sheet reaches the top of the screen: keep the text out from under the status bar.
         FrameLayout frame = new FrameLayout(context);
         frame.setPadding(0, AndroidUtilities.statusBarHeight, 0, 0);
         frame.addView(scroll);
+        TextView close = new TextView(context);
+        close.setText("✕");
+        close.setContentDescription("Закрыть");
+        close.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+        close.setTextColor(SOFT);
+        close.setGravity(Gravity.CENTER);
+        close.setBackground(Theme.getSelectorDrawable(0x22000000, false));
+        close.setOnClickListener(v -> sheet.dismiss());
+        frame.addView(close, LayoutHelper.createFrame(44, 40, Gravity.TOP | Gravity.RIGHT, 0, 2, 6, 0));
         sheet.setCustomView(frame);
         sheet.setBackgroundColor(FOLDER);
         sheet.fixNavigationBar(FOLDER);

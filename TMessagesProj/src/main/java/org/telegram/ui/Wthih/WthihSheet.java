@@ -40,6 +40,8 @@ class WthihSheet {
     private TextView status;
     /** The report on screen. */
     JSONObject current;
+    /** Where to return when the sheet is closed; null means back to the chat. */
+    Runnable back;
 
     WthihSheet(Context context, Theme.ResourcesProvider resourcesProvider, Actions actions) {
         this.context = context;

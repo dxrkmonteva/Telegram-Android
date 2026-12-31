@@ -170,10 +170,11 @@ public class WthihController {
         return WthihCore.hideNames(report, names);
     }
 
-    private void showShare(JSONObject saved) {
+    private void showShare(JSONObject saved, Runnable back) {
         Context context = chat.context();
         LinearLayout layout = WthihPaper.column(context);
         BottomSheet target = WthihPaper.sheet(context, chat.resources(), layout);
+        boolean[] leaving = returnTo(target, back);
         WthihPaper.text(layout, "Поделиться", 22, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
         LinearLayout row = new LinearLayout(context);
         row.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
@@ -203,8 +204,9 @@ public class WthihController {
                     image.setAdjustViewBounds(true);
                     image.setImageBitmap(bitmap);
                     image.setOnClickListener(v -> {
+                        leaving[0] = true;
                         target.dismiss();
-                        preview(bitmap, caption(report));
+                        preview(bitmap, caption(report), () -> showShare(saved, back));
                     });
                     column.addView(image, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                     WthihPaper.text(column, names[i], 15, WthihPaper.INK, WthihPaper.marck()).setGravity(android.view.Gravity.CENTER);
@@ -221,6 +223,7 @@ public class WthihController {
             try {
                 JSONObject report = shared(saved, hide.isChecked());
                 if (report != null) {
+                    leaving[0] = true;
                     target.dismiss();
                     String awards = WthihCore.awards(report);
                     chat.share(caption(report) + (awards.isEmpty() ? "" : "\n\n" + awards));
@@ -237,7 +240,7 @@ public class WthihController {
         return "What the hell is here?\n\n" + report.optString("summary");
     }
 
-    private void preview(Bitmap bitmap, String caption) {
+    private void preview(Bitmap bitmap, String caption, Runnable back) {
         ImageView image = new ImageView(chat.context());
         image.setAdjustViewBounds(true);
         image.setMaxHeight((int) (AndroidUtilities.displaySize.y * 0.55f));
@@ -251,7 +254,8 @@ public class WthihController {
                 chat.sendImage(file.getAbsolutePath(), caption);
             }
         });
-        builder.setNegativeButton("Отмена", null);
+        builder.setNegativeButton("Отмена", (d, w) -> back.run());
+        builder.setOnCancelListener(d -> back.run());
         builder.show();
     }
 
@@ -284,20 +288,21 @@ public class WthihController {
         }
     }
 
-    private interface OnItem {
-        void pick(int index);
-    }
-
     private interface OnDay {
         void pick(Calendar day);
     }
 
-    private void dialog(String title, CharSequence[] items, OnItem onItem) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(chat.context(), chat.resources());
-        builder.setTitle(title);
-        builder.setItems(items, (d, which) -> onItem.pick(which));
-        builder.show();
+    /** Runs back once the window is closed, unless destroyed or the returned flag was set first. */
+    private boolean[] returnTo(BottomSheet window, Runnable back) {
+        final boolean[] leaving = new boolean[1];
+        window.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> {
+            if (!leaving[0] && !destroyed) {
+                back.run();
+            }
+        });
+        return leaving;
     }
+
 
     private void showMenu() {
         intro(this::menu);
@@ -348,6 +353,7 @@ public class WthihController {
         } catch (Exception e) {
             FileLog.e(e);
         }
+        returnTo(target, this::menu);
         target.show();
     }
 
@@ -462,6 +468,7 @@ public class WthihController {
         }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH));
         dialog.getDatePicker().setMaxDate(System.currentTimeMillis());
         dialog.setTitle(title);
+        dialog.setOnCancelListener(d -> menu());
         dialog.show();
     }
 
@@ -482,17 +489,29 @@ public class WthihController {
             Toast.makeText(chat.context(), "Сохранённых разборов нет", Toast.LENGTH_SHORT).show();
             return;
         }
-        List<CharSequence> items = new ArrayList<>();
+        LinearLayout layout = WthihPaper.column(chat.context());
+        BottomSheet target = WthihPaper.sheet(chat.context(), chat.resources(), layout);
+        WthihPaper.text(layout, "Сохранённые разборы", 22, WthihPaper.INK, WthihPaper.stamp()).setGravity(android.view.Gravity.CENTER);
+        boolean[] leaving = returnTo(target, this::menu);
         for (JSONObject report : reports) {
-            items.add(report.optString("label") + " · " + report.optInt("count") + " · "
-                    + LocaleController.formatDateTime(report.optLong("created") / 1000, false));
+            TextView row = WthihPaper.text(layout, report.optString("label") + " · " + report.optInt("count") + "\n"
+                    + LocaleController.formatDateTime(report.optLong("created") / 1000, false), 15, WthihPaper.INK, WthihPaper.mono());
+            row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+            ((LinearLayout.LayoutParams) row.getLayoutParams()).setMargins(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+            WthihPaper.clickable(row, WthihPaper.PAPER, 8, () -> {
+                leaving[0] = true;
+                target.dismiss();
+                open(report, this::showSaved);
+            });
         }
-        dialog("Сохранённые разборы", items.toArray(new CharSequence[0]), which -> {
-            JSONObject report = reports.get(which);
-            WthihSheet target = openSheet();
-            target.showReport(report, true);
-            WthihEngine.checkOutdated(chat.account(), chat.dialogId(), chat.topicId(), report, target::markOutdated);
-        });
+        target.show();
+    }
+
+    private void open(JSONObject report, Runnable back) {
+        WthihSheet target = openSheet();
+        target.back = back;
+        target.showReport(report, true);
+        WthihEngine.checkOutdated(chat.account(), chat.dialogId(), chat.topicId(), report, target::markOutdated);
     }
 
     private void showSettings(Runnable then) {
@@ -544,6 +563,14 @@ public class WthihController {
             WthihStore.clearAll();
             Toast.makeText(context, "Все разборы удалены", Toast.LENGTH_SHORT).show();
         });
+        if (then == null) {
+            // Opened from the menu: saving, cancelling and going back all return to it.
+            builder.setOnDismissListener(d -> {
+                if (!destroyed) {
+                    menu();
+                }
+            });
+        }
         builder.show();
     }
 
@@ -649,6 +676,7 @@ public class WthihController {
         created[0] = new WthihSheet(chat.context(), chat.resources(), new WthihSheet.Actions() {
             @Override
             public void openMessage(int id) {
+                created[0].back = null;
                 created[0].sheet.dismiss();
                 chat.scrollTo(id);
             }
@@ -678,8 +706,10 @@ public class WthihController {
 
             @Override
             public void share(JSONObject report) {
+                Runnable back = created[0].back;
+                created[0].back = null;
                 created[0].sheet.dismiss();
-                showShare(report);
+                showShare(report, () -> open(report, back));
             }
 
             @Override
@@ -698,6 +728,11 @@ public class WthihController {
             }
         });
         sheet = created[0];
+        returnTo(sheet.sheet, () -> {
+            if (created[0].back != null) {
+                created[0].back.run();
+            }
+        });
         sheet.sheet.show();
         return sheet;
     }
