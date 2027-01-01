@@ -374,13 +374,33 @@ final class WthihEngine {
     }
 
     /** Finds an answer anywhere in the chat: one request picks search words, one answers from what was found. */
-    static Job archive(int account, long dialogId, long topicId, String question, Verdict callback) {
+    static Job archive(int account, long dialogId, long topicId, String question, boolean saved, Verdict callback) {
         return work(chatKey(account, dialogId, topicId), (job, key, model, style) -> {
             String words = job.gemini.generate(key, model, WthihCore.searchPrompt(question), WthihCore.searchSchema());
             List<String> queries = WthihCore.cleanQueries(new JSONObject(words));
             checkCancelled(job);
-            List<WthihCore.Msg> messages = queries.isEmpty() ? new ArrayList<>()
-                    : WthihLoader.search(account, dialogId, topicId, queries, job.cancelled);
+            List<WthihCore.Msg> messages = new ArrayList<>();
+            // Records by message id, for the previews shown under the answer.
+            Map<Integer, JSONObject> photos = new HashMap<>();
+            if (saved) {
+                // The question's own words count too, in case the model's guesses miss.
+                List<String> wanted = new ArrayList<>(queries);
+                wanted.add(question);
+                List<JSONObject> records = WthihArchive.records(account, dialogId);
+                List<String> texts = new ArrayList<>(records.size());
+                for (JSONObject record : records) {
+                    texts.add(record.optString("s") + " " + record.optString("t"));
+                }
+                for (int i : WthihSearch.around(WthihSearch.rank(texts, wanted, 30), records.size(), 3, 3)) {
+                    JSONObject record = records.get(i);
+                    messages.add(WthihArchive.message(record));
+                    if (record.has("p")) {
+                        photos.put(record.optInt("i"), record);
+                    }
+                }
+            } else if (!queries.isEmpty()) {
+                messages = WthihLoader.search(account, dialogId, topicId, queries, job.cancelled);
+            }
             checkCancelled(job);
             if (messages.isEmpty()) {
                 return new JSONObject().put("answer", "В архиве ничего не нашлось по словам: " + android.text.TextUtils.join(", ", queries))
@@ -388,7 +408,19 @@ final class WthihEngine {
             }
             String answer = job.gemini.generate(key, model,
                     WthihCore.archivePrompt(WthihCore.transcript(messages), question, style), null).trim();
-            return new JSONObject().put("answer", answer).put("evidence", WthihCore.evidence(answer, messages));
+            JSONArray evidence = WthihCore.evidence(answer, messages);
+            for (int i = 0; i < evidence.length(); i++) {
+                JSONObject item = evidence.getJSONObject(i);
+                JSONObject record = photos.get(item.optInt("id"));
+                if (record != null) {
+                    item.put("preview", record.optString("p"));
+                    java.io.File file = WthihArchive.photo(account, dialogId, item.optInt("id"));
+                    if (file.isFile()) {
+                        item.put("photo", file.getAbsolutePath());
+                    }
+                }
+            }
+            return new JSONObject().put("answer", answer).put("evidence", evidence);
         }, callback);
     }
 

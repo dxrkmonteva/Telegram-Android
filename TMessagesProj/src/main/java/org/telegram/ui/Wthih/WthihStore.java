@@ -147,6 +147,8 @@ final class WthihStore {
     }
 
     static void clearAll() {
+        // A running download would go on writing into the folder being removed.
+        WthihArchive.pause();
         delete(root());
     }
 

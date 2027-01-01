@@ -110,6 +110,55 @@ final class WthihLoader {
         return result;
     }
 
+    /** One message of a history page as it came, and as it reads; the latter is null for service messages. */
+    static final class Item {
+        TLRPC.Message raw;
+        WthihCore.Msg message;
+    }
+
+    /** One page of up to a hundred messages older than offsetId, or than offsetDate, newest first. */
+    static List<Item> page(int account, long dialogId, int offsetId, int offsetDate, AtomicBoolean cancelled) throws Exception {
+        TLRPC.messages_Messages page = request(account, dialogId, 0, offsetId, offsetDate, 0, 100, cancelled);
+        Map<Long, String> names = new HashMap<>();
+        for (TLRPC.User user : page.users) {
+            names.put(user.id, UserObject.getUserName(user));
+        }
+        for (TLRPC.Chat chat : page.chats) {
+            names.put(-chat.id, chat.title);
+        }
+        TLRPC.User me = UserConfig.getInstance(account).getCurrentUser();
+        String myName = me == null ? null : UserObject.getPublicUsername(me);
+        long myId = UserConfig.getInstance(account).getClientUserId();
+        List<Item> result = new ArrayList<>();
+        for (TLRPC.Message message : page.messages) {
+            Item item = new Item();
+            item.raw = message;
+            item.message = convert(message, dialogId, 0, names, myId, myName);
+            if (item.message != null && item.message.voiceId != 0) {
+                String transcript = WthihStore.transcript(item.message.voiceId);
+                if (transcript != null) {
+                    WthihCore.applyVoice(item.message, transcript);
+                }
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    /** How many messages the chat holds between two moments (zero for no limit), as Telegram counts them. */
+    static int count(int account, long dialogId, int from, int to, AtomicBoolean cancelled) throws Exception {
+        TLRPC.messages_Messages all = request(account, dialogId, 0, 0, to, 0, 1, cancelled);
+        int total = Math.max(all.count, all.messages.size());
+        int newer = to > 0 ? all.offset_id_offset : 0;
+        if (from > 0) {
+            TLRPC.messages_Messages start = request(account, dialogId, 0, 0, from, 0, 1, cancelled);
+            if (start.offset_id_offset > 0) {
+                return Math.max(0, start.offset_id_offset - newer);
+            }
+        }
+        return Math.max(0, total - newer);
+    }
+
     private static final int HITS_PER_QUERY = 8, MAX_HITS = 14;
 
     /** Messages around the places where Telegram's own search finds any of the words, oldest first. */

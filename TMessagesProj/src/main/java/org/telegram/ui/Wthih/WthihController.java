@@ -352,6 +352,8 @@ public class WthihController {
                 extras.dossier(this::menu);
             } else if (which == WthihMenu.ARCHIVE) {
                 extras.archive(this::menu);
+            } else if (which == WthihMenu.ARCHIVE_STORE) {
+                new WthihArchiveScreens(this, chat).home(this::menu);
             } else if (which == WthihMenu.PAIR) {
                 extras.pair(this::menu);
             } else if (which == WthihMenu.BRIEF) {

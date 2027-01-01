@@ -68,6 +68,10 @@ final class WthihExtras {
     }
 
     void calendar(Runnable back, OnDates picked) {
+        calendar(back, "Разобрать", picked);
+    }
+
+    void calendar(Runnable back, String action, OnDates picked) {
         Context context = chat.context();
         LinearLayout layout = WthihPaper.column(context);
         BottomSheet target = sheet(layout);
@@ -76,7 +80,7 @@ final class WthihExtras {
         TextView hint = WthihPaper.text(layout, "", 20, WthihPaper.SOFT, WthihPaper.hand());
         hint.setGravity(Gravity.CENTER);
         LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
-        TextView go = WthihPaper.button(layout, "Разобрать", WthihPaper.RED, () -> { });
+        TextView go = WthihPaper.button(layout, action, WthihPaper.RED, () -> { });
 
         final Calendar today = midnight(Calendar.getInstance());
         final Calendar month = (Calendar) today.clone();
@@ -85,7 +89,7 @@ final class WthihExtras {
         final Runnable[] render = new Runnable[1];
         render[0] = () -> {
             hint.setText(range[0] == null ? "С какого дня?" : range[1] == null
-                    ? "С " + day(range[0]) + ". Ткни последний день или жми «Разобрать»"
+                    ? "С " + day(range[0]) + ". Ткни последний день или жми «" + action + "»"
                     : "С " + day(range[0]) + " по " + day(range[1]));
             go.setAlpha(range[0] == null ? 0.4f : 1f);
             page.removeAllViews();
@@ -762,6 +766,40 @@ final class WthihExtras {
         });
         title(layout, "Спросить архив");
         WthihPaper.text(layout, "Ищу по всей переписке. Один вопрос стоит 2 запроса.", 13, WthihPaper.SOFT, WthihPaper.mono()).setGravity(Gravity.CENTER);
+        // Ordinary: Telegram's search. Own archive: the downloaded history, with endings and typos.
+        LinearLayout modes = new LinearLayout(context);
+        modes.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
+        layout.addView(modes, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        final boolean[] own = {WthihStore.prefs().getBoolean("archive_search", false)};
+        final TextView[] chips = new TextView[2];
+        LinearLayout hint = WthihPaper.column(context);
+        layout.addView(hint, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        Runnable mode = () -> {
+            WthihArchiveScreens.select(chips[0], !own[0]);
+            WthihArchiveScreens.select(chips[1], own[0]);
+            hint.removeAllViews();
+            if (!own[0]) {
+                return;
+            }
+            JSONObject meta = WthihArchive.meta(chat.account(), chat.dialogId());
+            String state = meta == null ? "Этот чат ещё не скачан."
+                    : "В архиве " + meta.optInt("count") + " сообщений" + (meta.optBoolean("done") ? "." : ", скачан не до конца.");
+            WthihPaper.text(hint, state, 13, WthihPaper.RED, WthihPaper.mono()).setGravity(Gravity.CENTER);
+            WthihPaper.link(hint, "Открыть архив", () -> {
+                leaving[0] = true;
+                target.dismiss();
+                new WthihArchiveScreens(controller, chat).home(() -> archive(back));
+            });
+        };
+        for (int i = 0; i < 2; i++) {
+            final boolean value = i == 1;
+            chips[i] = WthihArchiveScreens.chip(modes, value ? "Мой архив" : "Обычный", () -> {
+                own[0] = value;
+                WthihStore.prefs().edit().putBoolean("archive_search", value).apply();
+                mode.run();
+            });
+        }
+        mode.run();
         LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
         android.widget.EditText input = new android.widget.EditText(context);
         input.setHint("Когда договаривались про дачу?");
@@ -780,12 +818,16 @@ final class WthihExtras {
             if (question.isEmpty() || job[0] != null) {
                 return;
             }
+            if (own[0] && WthihArchive.meta(chat.account(), chat.dialogId()) == null) {
+                Toast.makeText(context, "Сначала скачай этот чат в архив", Toast.LENGTH_SHORT).show();
+                return;
+            }
             LinearLayout block = WthihPaper.page(answers, WthihPaper.PAPER);
             answers.removeView(block);
             answers.addView(block, 0);
             WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
             TextView answer = WthihPaper.text(block, "Копаюсь в архиве…", 15, WthihPaper.INK, WthihPaper.mono());
-            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, new WthihEngine.Verdict() {
+            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, own[0], new WthihEngine.Verdict() {
                 @Override
                 public void onVerdict(JSONObject result) {
                     job[0] = null;
@@ -805,6 +847,7 @@ final class WthihExtras {
                         view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
                         view.setTypeface(null);
                         view.setBackgroundColor(0xffefe2c6);
+                        WthihArchiveScreens.preview(block, item.optString("photo"), item.optString("preview"));
                     }
                 }
 

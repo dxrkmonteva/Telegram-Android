@@ -52,3 +52,11 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 - Case on two people: who starts talking, reply time, questions left hanging (counted on the phone), optional one-request conclusion.
 - Briefing: one request about the unread messages of up to 10 most recent chats; secret and no-forward chats are left out.
 
+
+## Own archive
+
+- Choose private chats, groups and channels and a date range; the message count, rough time and size are shown before the download.
+- Text is kept compressed, photos as Telegram's tiny previews plus full copies of the newest ones (0–500 per chat). Videos, voices and files stay as a short description.
+- Pause and resume, Wi-Fi only option, later runs add new messages. Works while the app is open.
+- "Ask the archive" has a switch: ordinary (Telegram's search) or own archive (word endings and typos, ranked on the phone).
+- Chats with forwarding forbidden and secret chats are left out.
