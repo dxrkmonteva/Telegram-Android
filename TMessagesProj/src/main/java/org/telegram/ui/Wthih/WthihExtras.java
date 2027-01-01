@@ -658,7 +658,15 @@ final class WthihExtras {
         return row;
     }
 
-    private void showPair(List<WthihCore.Msg> messages, String first, String second, Runnable back) throws org.json.JSONException {
+    private void showPair(List<WthihCore.Msg> messages, String first, String second, Runnable back) {
+        try {
+            buildPair(messages, first, second, back);
+        } catch (org.json.JSONException e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void buildPair(List<WthihCore.Msg> messages, String first, String second, Runnable back) throws org.json.JSONException {
         Context context = chat.context();
         LinearLayout layout = WthihPaper.column(context);
         BottomSheet target = sheet(layout);
