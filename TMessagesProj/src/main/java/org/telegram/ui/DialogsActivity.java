@@ -8506,6 +8506,22 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
 
             @Override
+            public void openChat(long otherId) {
+                Bundle args = new Bundle();
+                if (DialogObject.isUserDialog(otherId)) {
+                    args.putLong("user_id", otherId);
+                } else {
+                    args.putLong("chat_id", -otherId);
+                }
+                presentFragment(new ChatActivity(args));
+            }
+
+            @Override
+            public void reply(int messageId, String text) {
+                // The message menu, where replies are asked for, exists only inside a chat.
+            }
+
+            @Override
             public int unread() {
                 return dialog != null ? dialog.unread_count : 0;
             }

@@ -13,15 +13,16 @@ import org.telegram.ui.Components.LayoutHelper;
 /** "What to analyse?" as big tiles; unread messages come first, with their number. */
 final class WthihMenu {
 
-    static final int UNREAD = 0, LAST_100 = 1, LAST_500 = 2, TODAY = 3, DATES = 4, SAVED = 5, HALL = 6, VERDICT = 7, SETTINGS = 8, YEAR = 9, DOSSIER = 10, PREDICT = 11;
+    static final int UNREAD = 0, LAST_100 = 1, LAST_500 = 2, TODAY = 3, DATES = 4, SAVED = 5, HALL = 6, VERDICT = 7, SETTINGS = 8, YEAR = 9, DOSSIER = 10, PREDICT = 11, ARCHIVE = 12, PAIR = 13, BRIEF = 14;
 
     private static final String[][] TILES = {
             {"💯", "Последние 100"}, {"📚", "Последние 500"}, {"☀️", "За сегодня"}, {"📅", "Выбрать даты"},
             {"🗂", "Сохранённые"}, {"🏆", "Зал славы"}, {"📇", "Досье"}, {"🔮", "Предсказания"},
-            {"⚖️", "Кто прав?"}, {"⚙️", "Настройки"},
+            {"🔎", "Спросить архив"}, {"☕️", "Сводка по чатам"}, {"👥", "Дело на двоих"}, {"⚖️", "Кто прав?"},
+            {"⚙️", "Настройки"},
     };
     /** What each tile picks, in the order of TILES. */
-    private static final int[] PICKS = {LAST_100, LAST_500, TODAY, DATES, SAVED, HALL, DOSSIER, PREDICT, VERDICT, SETTINGS};
+    private static final int[] PICKS = {LAST_100, LAST_500, TODAY, DATES, SAVED, HALL, DOSSIER, PREDICT, ARCHIVE, BRIEF, PAIR, VERDICT, SETTINGS};
 
     interface OnPick {
         void pick(int index);

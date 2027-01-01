@@ -48,6 +48,9 @@ public class WthihController {
         int bottomLimit();
         int topLimit();
         boolean hidden();
+        void openChat(long dialogId);
+        /** Puts the text into the input field as a reply; nothing is sent. */
+        void reply(int messageId, String text);
     }
 
     private final Chat chat;
@@ -72,6 +75,10 @@ public class WthihController {
     /** What the message menu calls the joke lie detector. */
     public String lieTitle() {
         return WthihStore.swearing() ? "Детектор пиздежа" : "Детектор лжи";
+    }
+
+    public void suggestReply(int messageId) {
+        intro(() -> extras.replies(messageId));
     }
 
     public void checkLie(int messageId) {
@@ -343,6 +350,12 @@ public class WthihController {
                 pickDates();
             } else if (which == WthihMenu.DOSSIER) {
                 extras.dossier(this::menu);
+            } else if (which == WthihMenu.ARCHIVE) {
+                extras.archive(this::menu);
+            } else if (which == WthihMenu.PAIR) {
+                extras.pair(this::menu);
+            } else if (which == WthihMenu.BRIEF) {
+                extras.brief(this::menu);
             } else if (which == WthihMenu.PREDICT) {
                 extras.predictions(this::menu);
             } else if (which == WthihMenu.SAVED) {

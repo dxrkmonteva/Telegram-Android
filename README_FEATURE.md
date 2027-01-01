@@ -46,3 +46,9 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 - Personal file on a participant: counted on the phone from the last 1000 messages.
 - New Year predictions: one request, saved on the phone and reopened for free.
 - Joke lie detector in the message menu: one request per message, cached.
+
+- Ask the archive: one request picks search words, Telegram searches the chat, a second answers with links to messages.
+- "What to reply?" in the message menu: three variants, a tap puts one into the input field; nothing is sent.
+- Case on two people: who starts talking, reply time, questions left hanging (counted on the phone), optional one-request conclusion.
+- Briefing: one request about the unread messages of up to 10 most recent chats; secret and no-forward chats are left out.
+

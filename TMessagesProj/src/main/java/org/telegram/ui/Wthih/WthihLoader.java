@@ -47,7 +47,7 @@ final class WthihLoader {
             if (cancelled.get()) {
                 throw new InterruptedException();
             }
-            TLRPC.messages_Messages page = request(account, dialogId, topicId, offsetId, offsetDate, cancelled);
+            TLRPC.messages_Messages page = request(account, dialogId, topicId, offsetId, offsetDate, 0, 100, cancelled);
             if (page.messages.isEmpty()) {
                 break;
             }
@@ -110,7 +110,71 @@ final class WthihLoader {
         return result;
     }
 
-    private static TLRPC.messages_Messages request(int account, long dialogId, long topicId, int offsetId, int offsetDate, AtomicBoolean cancelled) throws Exception {
+    private static final int HITS_PER_QUERY = 8, MAX_HITS = 14;
+
+    /** Messages around the places where Telegram's own search finds any of the words, oldest first. */
+    static List<WthihCore.Msg> search(int account, long dialogId, long topicId, List<String> queries, AtomicBoolean cancelled) throws Exception {
+        List<List<Integer>> found = new ArrayList<>();
+        for (String query : queries) {
+            TLRPC.TL_messages_search request = new TLRPC.TL_messages_search();
+            request.peer = MessagesController.getInstance(account).getInputPeer(dialogId);
+            request.q = query;
+            request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+            request.limit = HITS_PER_QUERY;
+            if (topicId > 1) {
+                request.top_msg_id = (int) topicId;
+                request.flags |= 2;
+            }
+            List<Integer> ids = new ArrayList<>();
+            for (TLRPC.Message message : send(account, request, cancelled).messages) {
+                ids.add(message.id);
+            }
+            found.add(ids);
+        }
+        // Take hits from each word in turn, so one common word does not crowd out the others.
+        List<Integer> hits = new ArrayList<>();
+        for (int i = 0; i < HITS_PER_QUERY && hits.size() < MAX_HITS; i++) {
+            for (List<Integer> ids : found) {
+                if (i < ids.size() && hits.size() < MAX_HITS && !hits.contains(ids.get(i))) {
+                    hits.add(ids.get(i));
+                }
+            }
+        }
+        java.util.TreeMap<Integer, WthihCore.Msg> result = new java.util.TreeMap<>();
+        Map<Long, String> names = new HashMap<>();
+        TLRPC.User me = UserConfig.getInstance(account).getCurrentUser();
+        String myName = me == null ? null : UserObject.getPublicUsername(me);
+        long myId = UserConfig.getInstance(account).getClientUserId();
+        for (int id : hits) {
+            if (result.containsKey(id)) {
+                continue;
+            }
+            // Three messages on either side of the hit.
+            TLRPC.messages_Messages page = request(account, dialogId, topicId, id, 0, -4, 7, cancelled);
+            for (TLRPC.User user : page.users) {
+                names.put(user.id, UserObject.getUserName(user));
+            }
+            for (TLRPC.Chat chat : page.chats) {
+                names.put(-chat.id, chat.title);
+            }
+            for (TLRPC.Message message : page.messages) {
+                WthihCore.Msg m = convert(message, dialogId, topicId, names, myId, myName);
+                if (m == null) {
+                    continue;
+                }
+                if (m.voiceId != 0) {
+                    String transcript = WthihStore.transcript(m.voiceId);
+                    if (transcript != null) {
+                        WthihCore.applyVoice(m, transcript);
+                    }
+                }
+                result.put(m.id, m);
+            }
+        }
+        return new ArrayList<>(result.values());
+    }
+
+    private static TLRPC.messages_Messages request(int account, long dialogId, long topicId, int offsetId, int offsetDate, int addOffset, int limit, AtomicBoolean cancelled) throws Exception {
         TLObject request;
         TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
         if (topicId > 1) {
@@ -119,16 +183,22 @@ final class WthihLoader {
             r.msg_id = (int) topicId;
             r.offset_id = offsetId;
             r.offset_date = offsetDate;
-            r.limit = 100;
+            r.add_offset = addOffset;
+            r.limit = limit;
             request = r;
         } else {
             TLRPC.TL_messages_getHistory r = new TLRPC.TL_messages_getHistory();
             r.peer = peer;
             r.offset_id = offsetId;
             r.offset_date = offsetDate;
-            r.limit = 100;
+            r.add_offset = addOffset;
+            r.limit = limit;
             request = r;
         }
+        return send(account, request, cancelled);
+    }
+
+    private static TLRPC.messages_Messages send(int account, TLObject request, AtomicBoolean cancelled) throws Exception {
         CountDownLatch latch = new CountDownLatch(1);
         TLObject[] response = new TLObject[1];
         String[] error = new String[1];

@@ -15,7 +15,12 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.Components.LayoutHelper;
 
@@ -190,7 +195,11 @@ final class WthihExtras {
 
     // Personal files.
 
-    void dossier(Runnable back) {
+    private interface OnHistory {
+        void show(List<WthihCore.Msg> messages) throws Exception;
+    }
+
+    private void withHistory(String heading, Runnable back, OnHistory next) {
         Context context = chat.context();
         LinearLayout layout = WthihPaper.column(context);
         BottomSheet target = sheet(layout);
@@ -202,27 +211,30 @@ final class WthihExtras {
                 controller.goBack(back);
             }
         });
-        title(layout, "Досье");
+        title(layout, heading);
         WthihPaper.text(layout, "Поднимаю архивы…", 22, WthihPaper.INK, WthihPaper.hand()).setGravity(Gravity.CENTER);
         target.show();
         WthihEngine.history(chat.account(), chat.dialogId(), chat.topicId(), DOSSIER_MESSAGES, cancelled, messages -> {
             try {
                 if (messages == null || messages.isEmpty()) {
                     layout.removeAllViews();
-                    title(layout, "Досье");
+                    title(layout, heading);
                     WthihPaper.text(layout, messages == null ? "Не получилось прочитать переписку." : "Здесь пока не на кого заводить дело.",
                             20, WthihPaper.INK, WthihPaper.hand()).setGravity(Gravity.CENTER);
                     return;
                 }
-                List<JSONObject> people = WthihCore.dossiers(messages);
-                List<JSONObject> hall = WthihCore.hall(WthihStore.reports(controller.chatKey()));
                 leaving[0] = true;
                 target.dismiss();
-                showPeople(people, hall, messages.size(), back);
+                next.show(messages);
             } catch (Exception e) {
                 FileLog.e(e);
             }
         });
+    }
+
+    void dossier(Runnable back) {
+        withHistory("Досье", back, messages -> showPeople(WthihCore.dossiers(messages),
+                WthihCore.hall(WthihStore.reports(controller.chatKey())), messages.size(), back));
     }
 
     private void showPeople(List<JSONObject> people, List<JSONObject> hall, int total, Runnable back) {
@@ -594,5 +606,378 @@ final class WthihExtras {
                 postInvalidateOnAnimation();
             }
         }
+    }
+
+    // A case on two people.
+
+    void pair(Runnable back) {
+        withHistory("Дело на двоих", back, messages -> {
+            List<String> names = new java.util.ArrayList<>();
+            for (JSONObject person : WthihCore.dossiers(messages)) {
+                names.add(person.optString("name"));
+            }
+            if (names.size() < 2) {
+                Toast.makeText(chat.context(), "Для дела на двоих нужны двое", Toast.LENGTH_SHORT).show();
+                controller.goBack(back);
+            } else if (names.size() == 2) {
+                showPair(messages, names.get(0), names.get(1), back);
+            } else {
+                choose(messages, names, null, back);
+            }
+        });
+    }
+
+    private void choose(List<WthihCore.Msg> messages, List<String> names, String first, Runnable back) {
+        LinearLayout layout = WthihPaper.column(chat.context());
+        BottomSheet target = sheet(layout);
+        boolean[] leaving = controller.returnTo(target, first == null ? back : () -> choose(messages, names, null, back));
+        title(layout, first == null ? "Кто первый?" : "И кто второй?");
+        for (int i = 0; i < names.size() && i < 40; i++) {
+            String name = names.get(i);
+            if (name.equals(first)) {
+                continue;
+            }
+            row(layout, "📁  " + name, () -> {
+                leaving[0] = true;
+                target.dismiss();
+                if (first == null) {
+                    choose(messages, names, name, back);
+                } else {
+                    showPair(messages, first, name, () -> choose(messages, names, first, back));
+                }
+            });
+        }
+        target.show();
+    }
+
+    private static TextView row(LinearLayout layout, String value, Runnable action) {
+        TextView row = WthihPaper.text(layout, value, 20, WthihPaper.INK, WthihPaper.marck());
+        row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        ((LinearLayout.LayoutParams) row.getLayoutParams()).setMargins(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+        WthihPaper.clickable(row, WthihPaper.PAPER, 8, action);
+        return row;
+    }
+
+    private void showPair(List<WthihCore.Msg> messages, String first, String second, Runnable back) throws org.json.JSONException {
+        Context context = chat.context();
+        LinearLayout layout = WthihPaper.column(context);
+        BottomSheet target = sheet(layout);
+        boolean[] leaving = controller.returnTo(target, back);
+        JSONObject pair = WthihCore.pair(messages, first, second);
+        String facts = WthihCore.pairFacts(pair);
+        title(layout, "Дело на двоих");
+        WthihPaper.text(layout, "По последним " + messages.size() + " сообщениям", 13, WthihPaper.SOFT, WthihPaper.mono()).setGravity(Gravity.CENTER);
+        JSONArray people = pair.getJSONArray("people");
+        for (int i = 0; i < people.length(); i++) {
+            JSONObject person = people.getJSONObject(i);
+            LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+            WthihPaper.text(page, person.getString("name"), 22, WthihPaper.RED, WthihPaper.marck());
+            WthihPaper.text(page, "Сообщений: " + person.getInt("count")
+                    + "\nНачинал разговор: " + person.getInt("starts")
+                    + "\nОбычно отвечает за: " + WthihCore.duration(person.getInt("reply"))
+                    + "\nВопросов оставил без ответа: " + person.getInt("ignored"), 15, WthihPaper.INK, WthihPaper.mono());
+        }
+        LinearLayout conclusion = WthihPaper.column(context);
+        layout.addView(conclusion, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        final String[] text = {""};
+        final Runnable[] ask = new Runnable[1];
+        ask[0] = () -> {
+            if (WthihStore.apiKey().isEmpty()) {
+                Toast.makeText(context, "Сначала вставь ключ Gemini в настройках", Toast.LENGTH_LONG).show();
+                return;
+            }
+            StringBuilder both = new StringBuilder();
+            int taken = 0;
+            for (int i = messages.size() - 1; i >= 0 && taken < 150; i--) {
+                WthihCore.Msg m = messages.get(i);
+                if (m.sender.equals(first) || m.sender.equals(second)) {
+                    both.insert(0, WthihCore.transcript(java.util.Collections.singletonList(m)));
+                    taken++;
+                }
+            }
+            WthihEngine.Job job = WthihEngine.pair(controller.chatKey(), facts, both.toString(), new WthihEngine.Verdict() {
+                @Override
+                public void onVerdict(JSONObject result) {
+                    controller.busy(false);
+                    text[0] = result.optString("conclusion").trim();
+                    conclusion.removeAllViews();
+                    LinearLayout page = WthihPaper.page(conclusion, WthihPaper.BADGE);
+                    WthihPaper.text(page, "Заключение", 15, WthihPaper.GOLD, WthihPaper.stamp());
+                    WthihPaper.text(page, text[0], 20, WthihPaper.PAPER, WthihPaper.hand());
+                }
+
+                @Override
+                public void onError(String message) {
+                    controller.busy(false);
+                    conclusion.removeAllViews();
+                    WthihPaper.text(conclusion, message, 15, WthihPaper.RED, null);
+                    WthihPaper.button(conclusion, "Попробовать ещё раз", WthihPaper.BADGE, ask[0]);
+                }
+            });
+            if (job == null) {
+                Toast.makeText(context, "Уже разбираю — дождись или отмени", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            controller.busy(true);
+            conclusion.removeAllViews();
+            WthihPaper.text(conclusion, "Сравниваю показания…", 22, WthihPaper.INK, WthihPaper.hand()).setGravity(Gravity.CENTER);
+        };
+        WthihPaper.button(conclusion, "Ехидное заключение (1 запрос)", WthihPaper.BADGE, ask[0]);
+        WthihPaper.button(layout, "Отправить текстом", WthihPaper.RED, () -> {
+            leaving[0] = true;
+            target.dismiss();
+            chat.share("👥 Дело на двоих\n\n" + facts + (text[0].isEmpty() ? "" : "\n\n" + text[0]));
+        });
+        target.show();
+    }
+
+    // Asking the whole archive.
+
+    void archive(Runnable back) {
+        if (WthihStore.apiKey().isEmpty()) {
+            controller.showSettings(() -> archive(back));
+            return;
+        }
+        Context context = chat.context();
+        LinearLayout layout = WthihPaper.column(context);
+        BottomSheet target = sheet(layout);
+        final boolean[] leaving = new boolean[1];
+        final WthihEngine.Job[] job = new WthihEngine.Job[1];
+        target.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> {
+            if (job[0] != null) {
+                job[0].cancel();
+                controller.busy(false);
+            }
+            if (!leaving[0]) {
+                controller.goBack(back);
+            }
+        });
+        title(layout, "Спросить архив");
+        WthihPaper.text(layout, "Ищу по всей переписке. Один вопрос стоит 2 запроса.", 13, WthihPaper.SOFT, WthihPaper.mono()).setGravity(Gravity.CENTER);
+        LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+        android.widget.EditText input = new android.widget.EditText(context);
+        input.setHint("Когда договаривались про дачу?");
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+        input.setTextColor(WthihPaper.INK);
+        input.setHintTextColor(WthihPaper.SOFT);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        page.addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 0, 14, 0));
+        TextView ask = WthihPaper.button(page, "Найти", WthihPaper.BADGE, () -> { });
+        LinearLayout answers = WthihPaper.column(context);
+        layout.addView(answers, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        Runnable send = () -> {
+            String question = input.getText().toString().trim();
+            if (question.isEmpty() || job[0] != null) {
+                return;
+            }
+            LinearLayout block = WthihPaper.page(answers, WthihPaper.PAPER);
+            answers.removeView(block);
+            answers.addView(block, 0);
+            WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
+            TextView answer = WthihPaper.text(block, "Копаюсь в архиве…", 15, WthihPaper.INK, WthihPaper.mono());
+            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, new WthihEngine.Verdict() {
+                @Override
+                public void onVerdict(JSONObject result) {
+                    job[0] = null;
+                    controller.busy(false);
+                    input.setText("");
+                    String value = result.optString("answer");
+                    answer.setText(value);
+                    answer.setTextIsSelectable(true);
+                    JSONArray evidence = result.optJSONArray("evidence");
+                    for (int i = 0; evidence != null && i < evidence.length(); i++) {
+                        JSONObject item = evidence.optJSONObject(i);
+                        TextView view = row(block, item.optString("who") + "\n" + item.optString("text"), () -> {
+                            leaving[0] = true;
+                            target.dismiss();
+                            chat.scrollTo(item.optInt("id"));
+                        });
+                        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
+                        view.setTypeface(null);
+                        view.setBackgroundColor(0xffefe2c6);
+                    }
+                }
+
+                @Override
+                public void onError(String message) {
+                    job[0] = null;
+                    controller.busy(false);
+                    answer.setText(message);
+                }
+            });
+            if (job[0] == null) {
+                answer.setText("Уже разбираю — дождись или отмени");
+                return;
+            }
+            controller.busy(true);
+            AndroidUtilities.hideKeyboard(input);
+        };
+        ask.setOnClickListener(v -> send.run());
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            send.run();
+            return true;
+        });
+        target.show();
+    }
+
+    // Three replies to a message.
+
+    void replies(int messageId) {
+        if (WthihStore.apiKey().isEmpty()) {
+            controller.showSettings(() -> replies(messageId));
+            return;
+        }
+        Context context = chat.context();
+        LinearLayout layout = WthihPaper.column(context);
+        BottomSheet target = sheet(layout);
+        WthihEngine.Job job = WthihEngine.replies(chat.account(), chat.dialogId(), chat.topicId(), messageId, new WthihEngine.Verdict() {
+            @Override
+            public void onVerdict(JSONObject result) {
+                controller.busy(false);
+                if (!target.isShowing()) {
+                    if (!controller.destroyed()) {
+                        Toast.makeText(context, "Ответы готовы: открой их ещё раз, это бесплатно", Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                layout.removeAllViews();
+                title(layout, "Что ответить?");
+                for (String[] kind : WthihCore.REPLIES) {
+                    String value = result.optString(kind[0]);
+                    if (value.isEmpty()) {
+                        continue;
+                    }
+                    LinearLayout page = WthihPaper.page(layout, WthihPaper.PAPER);
+                    WthihPaper.text(page, kind[1], 14, WthihPaper.RED, WthihPaper.stamp());
+                    TextView text = WthihPaper.text(page, value, 17, WthihPaper.INK, null);
+                    android.view.View.OnClickListener insert = v -> WthihPaper.once(() -> {
+                        target.dismiss();
+                        chat.reply(messageId, value);
+                    });
+                    page.setOnClickListener(insert);
+                    text.setOnClickListener(insert);
+                }
+                WthihPaper.text(layout, "Тап вставит текст в поле ввода. Сам ничего не отправится.", 12, WthihPaper.SOFT, WthihPaper.mono())
+                        .setGravity(Gravity.CENTER);
+            }
+
+            @Override
+            public void onError(String message) {
+                controller.busy(false);
+                layout.removeAllViews();
+                WthihPaper.text(layout, "Не получилось", 22, WthihPaper.RED, WthihPaper.stamp());
+                WthihPaper.text(layout, message, 15, WthihPaper.INK, null);
+            }
+        });
+        if (job == null) {
+            Toast.makeText(context, "Уже разбираю — дождись или отмени", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        controller.busy(true);
+        title(layout, "Что ответить?");
+        waiting(layout, target, job, "Подбираю слова…");
+        target.show();
+    }
+
+    // The morning briefing on all unread chats.
+
+    private static final int BRIEF_CHATS = 10;
+
+    void brief(Runnable back) {
+        if (WthihStore.apiKey().isEmpty()) {
+            controller.showSettings(() -> brief(back));
+            return;
+        }
+        int account = chat.account();
+        MessagesController messages = MessagesController.getInstance(account);
+        List<TLRPC.Dialog> unread = new java.util.ArrayList<>();
+        for (TLRPC.Dialog dialog : messages.getAllDialogs()) {
+            if (dialog instanceof TLRPC.TL_dialogFolder || dialog.unread_count <= 0 || dialog.id == 0
+                    || DialogObject.isEncryptedDialog(dialog.id) || messages.isPeerNoForwards(dialog.id)
+                    || dialog.id == UserConfig.getInstance(account).getClientUserId()) {
+                continue;
+            }
+            unread.add(dialog);
+        }
+        if (unread.isEmpty()) {
+            Toast.makeText(chat.context(), "Непрочитанных чатов нет", Toast.LENGTH_SHORT).show();
+            controller.goBack(back);
+            return;
+        }
+        java.util.Collections.sort(unread, (a, b) -> b.last_message_date - a.last_message_date);
+        int total = unread.size();
+        int count = Math.min(total, BRIEF_CHATS);
+        long[] ids = new long[count];
+        int[] readMax = new int[count];
+        String[] titles = new String[count];
+        for (int i = 0; i < count; i++) {
+            ids[i] = unread.get(i).id;
+            readMax[i] = unread.get(i).read_inbox_max_id;
+            if (ids[i] > 0) {
+                titles[i] = UserObject.getUserName(messages.getUser(ids[i]));
+            } else {
+                TLRPC.Chat group = messages.getChat(-ids[i]);
+                titles[i] = group != null ? group.title : "Чат";
+            }
+        }
+        Context context = chat.context();
+        LinearLayout layout = WthihPaper.column(context);
+        BottomSheet target = sheet(layout);
+        boolean[] leaving = controller.returnTo(target, back);
+        WthihEngine.Job job = WthihEngine.brief(account, ids, readMax, titles, new WthihEngine.Verdict() {
+            @Override
+            public void onVerdict(JSONObject result) {
+                controller.busy(false);
+                if (!target.isShowing()) {
+                    return;
+                }
+                layout.removeAllViews();
+                title(layout, "Сводка");
+                if (total > count) {
+                    WthihPaper.text(layout, "Самые свежие " + count + " из " + total + " чатов", 13, WthihPaper.SOFT, WthihPaper.mono())
+                            .setGravity(Gravity.CENTER);
+                }
+                JSONArray chats = result.optJSONArray("chats");
+                for (int i = 0; chats != null && i < chats.length(); i++) {
+                    JSONObject item = chats.optJSONObject(i);
+                    int number = item.optInt("number") - 1;
+                    if (number < 0 || number >= count) {
+                        continue;
+                    }
+                    boolean important = item.optBoolean("important");
+                    LinearLayout page = WthihPaper.page(layout, important ? WthihPaper.PAPER : 0xffefe2c6);
+                    TextView name = WthihPaper.text(page, (important ? "❗️ " : "💬 ") + titles[number], 20,
+                            important ? WthihPaper.RED : WthihPaper.INK, WthihPaper.marck());
+                    TextView line = WthihPaper.text(page, item.optString("line"), 19, WthihPaper.INK, WthihPaper.hand());
+                    android.view.View.OnClickListener open = v -> WthihPaper.once(() -> {
+                        leaving[0] = true;
+                        target.dismiss();
+                        chat.openChat(ids[number]);
+                    });
+                    page.setOnClickListener(open);
+                    name.setOnClickListener(open);
+                    line.setOnClickListener(open);
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                controller.busy(false);
+                layout.removeAllViews();
+                WthihPaper.text(layout, "Не получилось", 22, WthihPaper.RED, WthihPaper.stamp());
+                WthihPaper.text(layout, message, 15, WthihPaper.INK, null);
+            }
+        });
+        if (job == null) {
+            Toast.makeText(context, "Сводка уже готовится", Toast.LENGTH_SHORT).show();
+            controller.goBack(back);
+            return;
+        }
+        controller.busy(true);
+        title(layout, "Сводка");
+        waiting(layout, target, job, "Обхожу чаты: " + count + "…");
+        target.show();
     }
 }

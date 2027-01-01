@@ -1269,6 +1269,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_WTHIH_TO = 201;
     public final static int OPTION_WTHIH_VERDICT = 202;
     public final static int OPTION_WTHIH_LIE = 203;
+    public final static int OPTION_WTHIH_REPLY = 204;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -18924,6 +18925,34 @@ public class ChatActivity extends BaseFragment implements
             public boolean hidden() {
                 return actionBar.isActionModeShowed() || isInPreviewMode() || !isWthihAllowed();
             }
+
+            @Override
+            public void openChat(long dialogId) {
+                Bundle args = new Bundle();
+                if (DialogObject.isUserDialog(dialogId)) {
+                    args.putLong("user_id", dialogId);
+                } else {
+                    args.putLong("chat_id", -dialogId);
+                }
+                presentFragment(new ChatActivity(args));
+            }
+
+            @Override
+            public void reply(int messageId, String text) {
+                if (chatActivityEnterView == null || chatActivityEnterView.getVisibility() != View.VISIBLE) {
+                    AndroidUtilities.addToClipboard(text);
+                    android.widget.Toast.makeText(context(), "Здесь писать нельзя — ответ скопирован", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                MessageObject replyTo = messagesDict[0].get(messageId);
+                // In a private chat it is clear what is answered, so no quote there.
+                if (replyTo != null && currentUser == null) {
+                    showFieldPanelForReply(replyTo);
+                }
+                CharSequence draft = chatActivityEnterView.getFieldText();
+                chatActivityEnterView.setFieldText(TextUtils.isEmpty(draft) ? text : draft + "\n" + text);
+                chatActivityEnterView.openKeyboard();
+            }
         }, wthihReadMaxId);
         final int index = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;
         wthih.attach(contentView, index);
@@ -31192,6 +31221,9 @@ public class ChatActivity extends BaseFragment implements
                     items.add("Разобрать отсюда");
                     options.add(OPTION_WTHIH_FROM);
                     icons.add(R.drawable.msg_info);
+                    items.add("Что ответить?");
+                    options.add(OPTION_WTHIH_REPLY);
+                    icons.add(R.drawable.msg_info);
                     items.add(wthih.lieTitle());
                     options.add(OPTION_WTHIH_LIE);
                     icons.add(R.drawable.msg_info);
@@ -34078,6 +34110,12 @@ public class ChatActivity extends BaseFragment implements
             case OPTION_WTHIH_TO: {
                 if (wthih != null) {
                     wthih.setRangeEnd(selectedObject.getId());
+                }
+                break;
+            }
+            case OPTION_WTHIH_REPLY: {
+                if (wthih != null) {
+                    wthih.suggestReply(selectedObject.getId());
                 }
                 break;
             }

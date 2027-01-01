@@ -336,6 +336,132 @@ final class WthihEngine {
         }, true, callback);
     }
 
+    private interface Work {
+        JSONObject run(Job job, String key, String model, String style) throws Exception;
+    }
+
+    /** One job for the chat on a worker thread. Returns null when something is already running. */
+    private static Job work(String chatKey, Work work, Verdict callback) {
+        if (jobs.containsKey(chatKey)) {
+            return null;
+        }
+        Job job = new Job(chatKey);
+        jobs.put(chatKey, job);
+        final String key = WthihStore.apiKey();
+        final String model = WthihStore.model();
+        final String style = WthihStore.style();
+        executor.execute(() -> {
+            try {
+                final JSONObject result = work.run(job, key, model, style);
+                AndroidUtilities.runOnUIThread(() -> {
+                    jobs.remove(chatKey, job);
+                    if (!job.cancelled.get()) {
+                        callback.onVerdict(result);
+                    }
+                });
+            } catch (Exception e) {
+                FileLog.e(e);
+                String message = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Не получилось: " + e.getClass().getSimpleName();
+                AndroidUtilities.runOnUIThread(() -> {
+                    jobs.remove(chatKey, job);
+                    if (!job.cancelled.get()) {
+                        callback.onError(message);
+                    }
+                });
+            }
+        });
+        return job;
+    }
+
+    /** Finds an answer anywhere in the chat: one request picks search words, one answers from what was found. */
+    static Job archive(int account, long dialogId, long topicId, String question, Verdict callback) {
+        return work(chatKey(account, dialogId, topicId), (job, key, model, style) -> {
+            String words = job.gemini.generate(key, model, WthihCore.searchPrompt(question), WthihCore.searchSchema());
+            List<String> queries = WthihCore.cleanQueries(new JSONObject(words));
+            checkCancelled(job);
+            List<WthihCore.Msg> messages = queries.isEmpty() ? new ArrayList<>()
+                    : WthihLoader.search(account, dialogId, topicId, queries, job.cancelled);
+            checkCancelled(job);
+            if (messages.isEmpty()) {
+                return new JSONObject().put("answer", "В архиве ничего не нашлось по словам: " + android.text.TextUtils.join(", ", queries))
+                        .put("evidence", new JSONArray());
+            }
+            String answer = job.gemini.generate(key, model,
+                    WthihCore.archivePrompt(WthihCore.transcript(messages), question, style), null).trim();
+            return new JSONObject().put("answer", answer).put("evidence", WthihCore.evidence(answer, messages));
+        }, callback);
+    }
+
+    /** Three replies to a message; the messages before it are the context. */
+    static Job replies(int account, long dialogId, long topicId, int messageId, Verdict callback) {
+        WthihRange range = new WthihRange();
+        range.toId = messageId;
+        range.maxCount = 20;
+        final boolean swearing = WthihStore.swearing();
+        return single(account, dialogId, topicId, range, "replies" + swearing, new Request() {
+            @Override
+            public String prompt(List<WthihCore.Msg> messages, String transcript, String style) throws Exception {
+                if (messages.get(messages.size() - 1).id != messageId) {
+                    throw new IOException("На это сообщение нечего отвечать.");
+                }
+                String me = "";
+                for (WthihCore.Msg m : messages) {
+                    if (m.out) {
+                        me = m.sender;
+                    }
+                }
+                return WthihCore.replyPrompt(transcript, messageId, me, swearing);
+            }
+
+            @Override
+            public JSONObject schema() throws Exception {
+                return WthihCore.replySchema();
+            }
+
+            @Override
+            public JSONObject clean(JSONObject answer, List<WthihCore.Msg> messages) throws Exception {
+                return WthihCore.cleanReplies(answer);
+            }
+        }, false, callback);
+    }
+
+    /** The sarcastic conclusion about two people; the numbers are already counted. */
+    static Job pair(String chatKey, String facts, String transcript, Verdict callback) {
+        return work(chatKey, (job, key, model, style) -> {
+            String answer = job.gemini.generate(key, model, WthihCore.pairPrompt(facts, transcript, style), WthihCore.pairSchema());
+            return new JSONObject(answer);
+        }, callback);
+    }
+
+    static final int BRIEF_MESSAGES = 40;
+
+    /** One request about the unread messages of several chats. */
+    static Job brief(int account, long[] dialogs, int[] readMaxIds, String[] titles, Verdict callback) {
+        return work(account + "_brief", (job, key, model, style) -> {
+            StringBuilder all = new StringBuilder();
+            for (int i = 0; i < dialogs.length; i++) {
+                checkCancelled(job);
+                WthihRange range = WthihRange.unread(readMaxIds[i]);
+                range.maxCount = BRIEF_MESSAGES;
+                all.append("\n=== ЧАТ ").append(i + 1).append(": ").append(titles[i]).append('\n');
+                try {
+                    all.append(WthihCore.transcript(WthihLoader.load(account, dialogs[i], 0, range, job.cancelled).messages));
+                } catch (IOException e) {
+                    // One unreadable chat must not spoil the rest.
+                    FileLog.e(e);
+                }
+            }
+            String cacheKey = WthihCore.sha256("brief\n" + model + "\n" + style + all);
+            JSONObject cached = WthihStore.block(cacheKey);
+            if (cached == null) {
+                String answer = job.gemini.generate(key, model, WthihCore.briefPrompt(all.toString(), style), WthihCore.briefSchema());
+                cached = WthihCore.cleanBrief(new JSONObject(answer), dialogs.length);
+                WthihStore.saveBlock(cacheKey, cached);
+            }
+            return cached;
+        }, callback);
+    }
+
     /**
      * Runs a request and remembers the answer for the same messages; fresh asks again anyway.
      * Returns null when something is already running for this chat.
