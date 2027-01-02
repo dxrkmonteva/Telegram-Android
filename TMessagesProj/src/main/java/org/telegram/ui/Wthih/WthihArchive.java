@@ -9,6 +9,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 
 import java.io.BufferedReader;
@@ -24,7 +25,9 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
@@ -163,7 +166,7 @@ final class WthihArchive {
 
     private static JSONObject record(WthihLoader.Item item) throws JSONException {
         WthihCore.Msg m = item.message;
-        JSONObject record = new JSONObject().put("i", m.id).put("d", m.date).put("s", m.sender).put("t", m.text);
+        JSONObject record = new JSONObject().put("i", m.id).put("d", m.date).put("s", m.sender).put("t", m.text + details(item.raw));
         if (m.out) {
             record.put("o", true);
         }
@@ -176,6 +179,26 @@ final class WthihArchive {
             record.put("p", Base64.encodeToString(stripped.bytes, Base64.NO_WRAP));
         }
         return record;
+    }
+
+    /** What the description of a video or a file lacks: how long it is or how big. */
+    private static String details(TLRPC.Message message) {
+        TLRPC.Document document = message.media == null ? null : message.media.document;
+        if (document == null) {
+            return "";
+        }
+        boolean file = false;
+        for (TLRPC.DocumentAttribute a : document.attributes) {
+            if (a instanceof TLRPC.TL_documentAttributeVideo) {
+                int seconds = (int) a.duration;
+                return " (длится " + seconds / 60 + ":" + (seconds % 60 < 10 ? "0" : "") + seconds % 60 + ")";
+            }
+            if (a instanceof TLRPC.TL_documentAttributeAudio || a instanceof TLRPC.TL_documentAttributeSticker) {
+                return "";
+            }
+            file |= a instanceof TLRPC.TL_documentAttributeFilename;
+        }
+        return file ? " (" + WthihSearch.size(document.size) + ")" : "";
     }
 
     private static TLRPC.PhotoSize stripped(TLRPC.Message message) {
@@ -214,6 +237,9 @@ final class WthihArchive {
         }
     }
 
+    /** As many full photos as the chat has. */
+    static final int ALL = Integer.MAX_VALUE;
+
     // UI thread only.
     private static AtomicBoolean running;
     private static String status = "";
@@ -242,26 +268,80 @@ final class WthihArchive {
         });
     }
 
+    /** Numbers of the running download, replaced as a whole so that any thread can read them. */
+    static final class Progress {
+        /** Messages and full photos: done and expected, over all chosen chats. */
+        final int messages, messagesTotal, photos, photosTotal, secondsLeft;
+        /** For every chosen chat: messages done and expected, photos done and expected. */
+        final Map<Long, int[]> chats;
+
+        private Progress(Map<Long, int[]> chats, double perMessage, double perPhoto) {
+            int m = 0, mt = 0, p = 0, pt = 0;
+            for (int[] c : chats.values()) {
+                m += c[0];
+                mt += Math.max(c[0], c[1]);
+                p += c[2];
+                pt += Math.max(c[2], c[3]);
+            }
+            this.chats = chats;
+            messages = m;
+            messagesTotal = mt;
+            photos = p;
+            photosTotal = pt;
+            secondsLeft = WthihSearch.left(mt - m, pt - p, perMessage, perPhoto);
+        }
+    }
+
+    private static volatile Progress progress;
+
+    /** Null until the chosen chats are counted. */
+    static Progress progress() {
+        return progress;
+    }
+
+    /** What the download thread counts for itself. */
+    private static final class Run {
+        final AtomicBoolean cancelled;
+        final boolean wifiOnly;
+        final Map<Long, int[]> chats = new LinkedHashMap<>();
+        // Time actually spent loading, to tell how long the rest will take.
+        int messages, photos;
+        long messageTime, photoTime;
+
+        Run(AtomicBoolean cancelled, boolean wifiOnly) {
+            this.cancelled = cancelled;
+            this.wifiOnly = wifiOnly;
+        }
+
+        void publish() {
+            double perMessage = messages >= 300 ? messageTime / 1000.0 / messages : WthihSearch.PER_MESSAGE;
+            double perPhoto = photos >= 5 ? photoTime / 1000.0 / photos : WthihSearch.PER_PHOTO;
+            Map<Long, int[]> copy = new LinkedHashMap<>();
+            for (Map.Entry<Long, int[]> entry : chats.entrySet()) {
+                copy.put(entry.getKey(), entry.getValue().clone());
+            }
+            if (!cancelled.get()) {
+                progress = new Progress(copy, perMessage, perPhoto);
+            }
+        }
+    }
+
+    // One thread at a time touches the files; a paused one leaves before the next begins.
+    private static final Object LOCK = new Object();
+
     static void start(int account, List<Plan> plans, boolean wifiOnly) {
         if (running != null || plans.isEmpty()) {
             return;
         }
         final AtomicBoolean cancelled = new AtomicBoolean();
         running = cancelled;
-        status = "Начинаю…";
+        status = "Считаю, сколько качать…";
+        progress = null;
         new Thread(() -> {
             String result = "Готово ✅";
             try {
-                // Every chosen chat is listed from the start, so a pause does not lose the ones still waiting.
-                for (Plan plan : plans) {
-                    if (meta(account, plan.dialogId) == null) {
-                        create(account, plan);
-                    }
-                }
-                for (int i = 0; i < plans.size(); i++) {
-                    Plan plan = plans.get(i);
-                    String name = (plans.size() > 1 ? (i + 1) + "/" + plans.size() + " " : "") + plan.title;
-                    download(account, plan, name, wifiOnly, cancelled);
+                synchronized (LOCK) {
+                    run(account, plans, new Run(cancelled, wifiOnly));
                 }
             } catch (InterruptedException e) {
                 return;
@@ -278,6 +358,52 @@ final class WthihArchive {
                 }
             });
         }, "wthih-archive").start();
+        // Keeps the process alive after the app is left, with a notification showing the numbers.
+        WthihArchiveService.start();
+    }
+
+    private static void run(int account, List<Plan> plans, Run run) throws Exception {
+        // Every chosen chat is listed from the start, so a pause does not lose the ones still waiting.
+        for (Plan plan : plans) {
+            JSONObject meta = meta(account, plan.dialogId);
+            if (meta != null && (meta.optInt("from") != plan.from || meta.optInt("to") != plan.to)) {
+                // Other dates were chosen: start over, so the archive holds exactly them.
+                delete(dir(account, plan.dialogId));
+                meta = null;
+            }
+            if (meta == null) {
+                meta = create(account, plan);
+            }
+            waitForNetwork(account, run);
+            int total = WthihLoader.count(account, plan.dialogId, plan.from, plan.to, run.cancelled);
+            int photos = plan.sharp > 0 ? Math.min(plan.sharp,
+                    WthihLoader.countPhotos(account, plan.dialogId, plan.from, plan.to, run.cancelled)) : 0;
+            int seen = meta.optInt("seen", meta.optInt("count"));
+            meta.put("title", plan.title).put("sharp", plan.sharp).put("total", total);
+            writeMeta(dir(account, plan.dialogId), meta);
+            run.chats.put(plan.dialogId, new int[]{meta.optBoolean("done") ? total : seen, total,
+                    Math.min(photos, saved(account, plan.dialogId)), photos});
+            run.publish();
+        }
+        for (int i = 0; i < plans.size(); i++) {
+            Plan plan = plans.get(i);
+            String name = (plans.size() > 1 ? (i + 1) + "/" + plans.size() + " " : "") + plan.title;
+            status(run.cancelled, name + ": сообщения");
+            download(account, plan, run);
+            if (plan.sharp > 0) {
+                status(run.cancelled, name + ": фото");
+                photos(account, plan, run);
+            }
+            int[] numbers = run.chats.get(plan.dialogId);
+            numbers[0] = numbers[1];
+            numbers[2] = numbers[3];
+            run.publish();
+        }
+    }
+
+    private static int saved(int account, long dialogId) {
+        String[] files = new File(dir(account, dialogId), "photos").list();
+        return files == null ? 0 : files.length;
     }
 
     private static JSONObject create(int account, Plan plan) throws Exception {
@@ -291,44 +417,50 @@ final class WthihArchive {
         return meta;
     }
 
-    private static void waitForNetwork(boolean wifiOnly, AtomicBoolean cancelled) throws InterruptedException {
+    private static void waitForNetwork(int account, Run run) throws Exception {
+        boolean waited = false;
         while (true) {
-            if (cancelled.get()) {
+            if (run.cancelled.get()) {
                 throw new InterruptedException();
             }
-            if (!wifiOnly || ApplicationLoader.isConnectedToWiFi()) {
-                return;
+            if (!run.wifiOnly || ApplicationLoader.isConnectedToWiFi()) {
+                break;
             }
-            status(cancelled, "Жду Wi-Fi…");
+            if (!waited) {
+                waited = true;
+                status(run.cancelled, "Жду Wi-Fi…");
+            }
             Thread.sleep(2000);
         }
+        if (waited) {
+            status(run.cancelled, "Качаю…");
+        }
+        if (root().getUsableSpace() < 200_000_000L && root().isDirectory()) {
+            throw new IOException("На телефоне почти не осталось места.");
+        }
+        // Telegram puts its connection to sleep in the background; this wakes it.
+        ConnectionsManager.getInstance(account).resumeNetworkMaybe();
     }
 
     /**
      * Goes from new to old in two passes: first whatever appeared since last time, then the older history
      * down to the chosen date. Both remember where they are after every page.
      */
-    private static void download(int account, Plan plan, String name, boolean wifiOnly, AtomicBoolean cancelled) throws Exception {
+    private static void download(int account, Plan plan, Run run) throws Exception {
         File dir = dir(account, plan.dialogId);
         JSONObject meta = meta(account, plan.dialogId);
-        if (meta != null && (meta.optInt("from") != plan.from || meta.optInt("to") != plan.to)) {
-            // Other dates were chosen: start over, so the archive holds exactly them.
-            delete(dir);
-            meta = null;
-        }
         if (meta == null) {
             meta = create(account, plan);
         }
-        meta.put("title", plan.title).put("sharp", plan.sharp);
-        writeMeta(dir, meta);
 
         // New messages, only for archives without an end date.
         if (plan.to == 0 && meta.optInt("newest") > 0) {
             int known = meta.optInt("newest");
             while (true) {
-                waitForNetwork(wifiOnly, cancelled);
+                waitForNetwork(account, run);
+                long began = System.currentTimeMillis();
                 int cursor = meta.optInt("upCursor");
-                List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, cursor, 0, cancelled);
+                List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, cursor, 0, run.cancelled);
                 List<WthihLoader.Item> fresh = new ArrayList<>();
                 boolean reached = page.isEmpty();
                 int lowest = cursor;
@@ -345,25 +477,28 @@ final class WthihArchive {
                         meta.put("upTop", item.raw.id);
                     }
                 }
-                save(account, plan, dir, meta, fresh, false, cancelled);
+                save(dir, meta, fresh);
                 if (reached) {
                     meta.put("newest", Math.max(known, meta.optInt("upTop")));
                     meta.remove("upCursor");
                     meta.remove("upTop");
-                    writeMeta(dir, meta);
+                } else {
+                    meta.put("upCursor", lowest);
+                }
+                writeMeta(dir, meta);
+                Thread.sleep(350);
+                count(run, plan, meta, fresh.size(), System.currentTimeMillis() - began);
+                if (reached) {
                     break;
                 }
-                meta.put("upCursor", lowest);
-                writeMeta(dir, meta);
-                status(cancelled, name + ": новые сообщения…");
-                Thread.sleep(350);
             }
         }
 
         while (!meta.optBoolean("done")) {
-            waitForNetwork(wifiOnly, cancelled);
+            waitForNetwork(account, run);
+            long began = System.currentTimeMillis();
             int cursor = meta.optInt("oldest");
-            List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, cursor, cursor == 0 ? plan.to : 0, cancelled);
+            List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, cursor, cursor == 0 ? plan.to : 0, run.cancelled);
             List<WthihLoader.Item> wanted = new ArrayList<>();
             boolean done = page.isEmpty();
             int lowest = cursor;
@@ -381,17 +516,24 @@ final class WthihArchive {
                 }
             }
             done |= !page.isEmpty() && lowest == cursor;
-            save(account, plan, dir, meta, wanted, true, cancelled);
+            save(dir, meta, wanted);
             meta.put("oldest", lowest).put("done", done);
             writeMeta(dir, meta);
-            status(cancelled, name + ": " + meta.optInt("count") + " сообщений…");
             Thread.sleep(350);
+            count(run, plan, meta, wanted.size(), System.currentTimeMillis() - began);
         }
-        prune(dir, plan.sharp);
     }
 
-    private static void save(int account, Plan plan, File dir, JSONObject meta, List<WthihLoader.Item> items,
-                             boolean history, AtomicBoolean cancelled) throws Exception {
+    private static void count(Run run, Plan plan, JSONObject meta, int added, long time) {
+        int[] numbers = run.chats.get(plan.dialogId);
+        numbers[0] = meta.optInt("seen");
+        run.messages += added;
+        run.messageTime += time;
+        run.publish();
+    }
+
+    private static void save(File dir, JSONObject meta, List<WthihLoader.Item> items) throws Exception {
+        meta.put("seen", meta.optInt("seen", meta.optInt("count")) + items.size());
         List<JSONObject> records = new ArrayList<>();
         for (WthihLoader.Item item : items) {
             if (item.message != null) {
@@ -412,23 +554,48 @@ final class WthihArchive {
             }
             meta.put("parts", part + 1).put("count", meta.optInt("count") + records.size());
         }
-        // History comes newest first, so stopping at the limit keeps the newest photos. New arrivals are
-        // all copied; the oldest copies beyond the limit are dropped at the end.
-        File photos = new File(dir, "photos");
-        for (WthihLoader.Item item : items) {
-            TLRPC.MessageMedia media = item.raw.media;
-            if (plan.sharp <= 0 || !(media instanceof TLRPC.TL_messageMediaPhoto) || media.photo == null) {
-                continue;
+    }
+
+    /**
+     * Full copies of the newest photos. Runs after the text and skips what is already here, so asking
+     * for more photos later, or going on after a pause, only fetches the missing ones.
+     */
+    private static void photos(int account, Plan plan, Run run) throws Exception {
+        File photos = new File(dir(account, plan.dialogId), "photos");
+        int[] numbers = run.chats.get(plan.dialogId);
+        int cursor = 0, passed = 0;
+        while (passed < plan.sharp) {
+            waitForNetwork(account, run);
+            List<TLRPC.Message> page = WthihLoader.photos(account, plan.dialogId, cursor, plan.from, plan.to, run.cancelled);
+            int lowest = cursor;
+            for (TLRPC.Message message : page) {
+                if (lowest == 0 || message.id < lowest) {
+                    lowest = message.id;
+                }
+                if (passed >= plan.sharp) {
+                    break;
+                }
+                if (message.media == null || message.media.photo == null) {
+                    continue;
+                }
+                passed++;
+                File target = new File(photos, message.id + ".jpg");
+                if (!target.isFile()) {
+                    waitForNetwork(account, run);
+                    long began = System.currentTimeMillis();
+                    copyPhoto(account, message, target, run.cancelled);
+                    run.photos++;
+                    run.photoTime += System.currentTimeMillis() - began;
+                }
+                numbers[2] = Math.max(numbers[2], passed);
+                run.publish();
             }
-            File[] saved = photos.listFiles();
-            if (history && saved != null && saved.length >= plan.sharp) {
+            if (page.isEmpty() || lowest == cursor) {
                 break;
             }
-            File target = new File(photos, item.raw.id + ".jpg");
-            if (!target.isFile()) {
-                copyPhoto(account, item.raw, target, cancelled);
-            }
+            cursor = lowest;
         }
+        prune(dir(account, plan.dialogId), plan.sharp);
     }
 
     /** Fetches the large size of a photo and copies it next to the records. A failure only costs the photo. */
@@ -448,7 +615,14 @@ final class WthihArchive {
             File[] places = {loader.getPathToMessage(message), loader.getPathToAttach(size, false), loader.getPathToAttach(size, true)};
             for (File file : places) {
                 if (file != null && file.isFile() && file.length() > 0) {
-                    copy(file, target);
+                    File parent = target.getParentFile();
+                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                        return;
+                    }
+                    // Fetched only for the archive: move it, so the phone does not keep two copies.
+                    if (!requested || !file.renameTo(target)) {
+                        copy(file, target);
+                    }
                     return;
                 }
             }

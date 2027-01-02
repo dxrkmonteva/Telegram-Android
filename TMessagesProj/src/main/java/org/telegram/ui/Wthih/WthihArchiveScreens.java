@@ -1,6 +1,7 @@
 package org.telegram.ui.Wthih;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.Base64;
@@ -9,6 +10,7 @@ import android.view.Gravity;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -26,6 +28,7 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class WthihArchiveScreens {
 
     private static final String[] FILTERS = {"Все", "Личные", "Группы", "Каналы"};
-    private static final int[] SHARP = {0, 50, 200, 500};
+    private static final int[] SHARP = {0, 50, 200, 500, WthihArchive.ALL};
 
     private final WthihController controller;
     private final WthihController.Chat chat;
@@ -116,86 +119,149 @@ final class WthihArchiveScreens {
         BottomSheet[] target = new BottomSheet[1];
         LinearLayout layout = window("Архив чатов", target);
         boolean[] leaving = controller.returnTo(target[0], back);
-        final int account = chat.account();
-        final boolean busy = WthihArchive.running();
-        TextView status = WthihPaper.text(layout, WthihArchive.status(), 20, WthihPaper.RED, WthihPaper.hand());
-        status.setGravity(Gravity.CENTER);
-        List<JSONObject> chats = WthihArchive.chats(account);
-        if (chats.isEmpty() && !busy) {
-            note(layout, "Пока пусто. Скачай чаты, и по ним можно будет искать.");
-        }
-        List<WthihArchive.Plan> unfinished = new ArrayList<>();
-        List<WthihArchive.Plan> all = new ArrayList<>();
-        for (JSONObject meta : chats) {
-            long dialog = meta.optLong("dialog");
-            WthihArchive.Plan plan = WthihArchive.Plan.of(meta);
-            all.add(plan);
-            if (!meta.optBoolean("done")) {
-                unfinished.add(plan);
+        LinearLayout body = WthihPaper.column(chat.context());
+        layout.addView(body, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        final TextView[] status = new TextView[1], numbers = new TextView[1];
+        final ProgressBar[] bar = new ProgressBar[1];
+        final Map<Long, TextView> rows = new LinkedHashMap<>();
+        final Map<Long, String> names = new LinkedHashMap<>();
+        final boolean[] busy = new boolean[1];
+        Runnable[] render = new Runnable[1], tick = new Runnable[1];
+
+        Runnable update = () -> {
+            status[0].setText(WthihArchive.status());
+            WthihArchive.Progress progress = WthihArchive.progress();
+            if (!busy[0] || progress == null) {
+                return;
             }
-            row(layout, (meta.optBoolean("done") ? "📁 " : "⏳ ") + meta.optString("title") + "\n" + meta.optInt("count")
-                    + " сообщений · " + WthihSearch.size(WthihArchive.diskSize(account, dialog)), () -> {
-                if (WthihArchive.running()) {
-                    Toast.makeText(chat.context(), "Сначала поставь скачивание на паузу", Toast.LENGTH_SHORT).show();
-                    return;
+            String text = "Скачано " + progress.messages + " из " + progress.messagesTotal + " сообщений\nОсталось "
+                    + (progress.messagesTotal - progress.messages);
+            if (progress.photosTotal > 0) {
+                text += "\nФото " + progress.photos + " из " + progress.photosTotal + ", осталось " + (progress.photosTotal - progress.photos);
+            }
+            numbers[0].setText(text + "\nЕщё " + WthihSearch.time(progress.secondsLeft));
+            double all = progress.messagesTotal * WthihSearch.PER_MESSAGE + progress.photosTotal * WthihSearch.PER_PHOTO;
+            double done = progress.messages * WthihSearch.PER_MESSAGE + progress.photos * WthihSearch.PER_PHOTO;
+            bar[0].setProgress(all > 0 ? (int) (done * 1000 / all) : 0);
+            for (Map.Entry<Long, int[]> entry : progress.chats.entrySet()) {
+                TextView row = rows.get(entry.getKey());
+                if (row != null) {
+                    int[] c = entry.getValue();
+                    row.setText("⏳ " + names.get(entry.getKey()) + "\n" + c[0] + " из " + Math.max(c[0], c[1])
+                            + (c[3] > 0 ? " · фото " + c[2] + " из " + c[3] : ""));
                 }
-                leaving[0] = true;
-                target[0].dismiss();
-                chatOptions(meta, back);
-            });
-        }
-        Runnable reopen = () -> {
-            leaving[0] = true;
-            target[0].dismiss();
-            home(back);
+            }
         };
-        if (busy) {
-            note(layout, "Не закрывай приложение. Если закроется, потом докачается с того же места.");
-            WthihPaper.button(layout, "Пауза", WthihPaper.RED, () -> {
-                WthihArchive.pause();
-                reopen.run();
-            });
-            // The numbers move while the window is open.
-            Runnable[] tick = new Runnable[1];
-            tick[0] = () -> {
-                if (!target[0].isShowing()) {
-                    return;
-                }
-                if (WthihArchive.running()) {
-                    status.setText(WthihArchive.status());
-                    status.postDelayed(tick[0], 700);
-                } else {
-                    reopen.run();
-                }
-            };
-            status.postDelayed(tick[0], 700);
-        } else {
-            WthihPaper.button(layout, "Добавить чаты", WthihPaper.RED, () -> {
-                leaving[0] = true;
-                target[0].dismiss();
-                chooseChats(() -> home(back));
-            });
-            if (!unfinished.isEmpty()) {
-                WthihPaper.button(layout, "Докачать (" + unfinished.size() + ")", WthihPaper.BADGE, () -> {
-                    WthihArchive.start(account, unfinished, wifiOnly);
-                    reopen.run();
-                });
+
+        render[0] = () -> {
+            final int account = chat.account();
+            busy[0] = WthihArchive.running();
+            body.removeAllViews();
+            rows.clear();
+            names.clear();
+            status[0] = WthihPaper.text(body, WthihArchive.status(), 20, WthihPaper.RED, WthihPaper.hand());
+            status[0].setGravity(Gravity.CENTER);
+            if (busy[0]) {
+                numbers[0] = WthihPaper.text(body, "", 15, WthihPaper.INK, WthihPaper.mono());
+                numbers[0].setGravity(Gravity.CENTER);
+                bar[0] = new ProgressBar(chat.context(), null, android.R.attr.progressBarStyleHorizontal);
+                bar[0].setMax(1000);
+                bar[0].setProgressTintList(ColorStateList.valueOf(WthihPaper.RED));
+                body.addView(bar[0], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 14, 20, 4, 20, 8));
             }
-            if (!all.isEmpty()) {
-                WthihPaper.button(layout, "Добрать новое", WthihPaper.BADGE, () -> {
-                    WthihArchive.start(account, all, wifiOnly);
-                    reopen.run();
-                });
+            List<JSONObject> chats = WthihArchive.chats(account);
+            if (chats.isEmpty() && !busy[0]) {
+                note(body, "Пока пусто. Скачай чаты, и по ним можно будет искать.");
             }
-        }
+            List<WthihArchive.Plan> unfinished = new ArrayList<>();
+            List<WthihArchive.Plan> all = new ArrayList<>();
+            for (JSONObject meta : chats) {
+                long dialog = meta.optLong("dialog");
+                WthihArchive.Plan plan = WthihArchive.Plan.of(meta);
+                all.add(plan);
+                boolean done = meta.optBoolean("done");
+                if (!done) {
+                    unfinished.add(plan);
+                }
+                String line = (done ? "📁 " : "⏳ ") + meta.optString("title") + "\n" + meta.optInt("count") + " сообщений";
+                if (!done && meta.optInt("total") > 0) {
+                    line += " из " + meta.optInt("total");
+                }
+                // Counting thousands of photo files is not for every tick.
+                if (!busy[0]) {
+                    line += " · " + WthihSearch.size(WthihArchive.diskSize(account, dialog));
+                }
+                names.put(dialog, meta.optString("title"));
+                rows.put(dialog, row(body, line, () -> {
+                    if (WthihArchive.running()) {
+                        Toast.makeText(chat.context(), "Сначала поставь скачивание на паузу", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    leaving[0] = true;
+                    target[0].dismiss();
+                    chatOptions(meta, back);
+                }));
+            }
+            if (busy[0]) {
+                note(body, "Можно выйти из приложения: скачивание идёт в фоне, прогресс виден в уведомлении.");
+                WthihPaper.button(body, "Пауза", WthihPaper.RED, () -> {
+                    WthihArchive.pause();
+                    render[0].run();
+                });
+            } else {
+                WthihPaper.button(body, "Добавить чаты", WthihPaper.RED, () -> {
+                    leaving[0] = true;
+                    target[0].dismiss();
+                    chooseChats(() -> home(back));
+                });
+                if (!unfinished.isEmpty()) {
+                    WthihPaper.button(body, "Докачать (" + unfinished.size() + ")", WthihPaper.BADGE, () -> {
+                        WthihArchive.start(account, unfinished, wifiOnly);
+                        render[0].run();
+                    });
+                }
+                if (!all.isEmpty()) {
+                    WthihPaper.button(body, "Добрать новое", WthihPaper.BADGE, () -> {
+                        WthihArchive.start(account, all, wifiOnly);
+                        render[0].run();
+                    });
+                }
+            }
+            update.run();
+        };
+
+        // The numbers move while the window is open.
+        tick[0] = () -> {
+            if (leaving[0] || !target[0].isShowing()) {
+                return;
+            }
+            if (busy[0] != WthihArchive.running()) {
+                render[0].run();
+            } else if (busy[0]) {
+                update.run();
+            }
+            body.postDelayed(tick[0], 700);
+        };
+        render[0].run();
         target[0].show();
+        body.postDelayed(tick[0], 700);
     }
 
     private void chatOptions(JSONObject meta, Runnable back) {
         BottomSheet[] target = new BottomSheet[1];
         LinearLayout layout = window(meta.optString("title"), target);
         boolean[] leaving = controller.returnTo(target[0], () -> home(back));
-        note(layout, meta.optInt("count") + " сообщений · чётких фото до " + meta.optInt("sharp"));
+        int keep = meta.optInt("sharp");
+        note(layout, meta.optInt("count") + " сообщений · чётких фото " + (keep == WthihArchive.ALL ? "все" : "до " + keep));
+        if (keep != WthihArchive.ALL) {
+            WthihPaper.button(layout, "Докачать все чёткие фото", WthihPaper.BADGE, () -> {
+                WthihArchive.Plan plan = new WthihArchive.Plan(meta.optLong("dialog"), meta.optString("title"),
+                        meta.optInt("from"), meta.optInt("to"), WthihArchive.ALL);
+                WthihArchive.start(chat.account(), Collections.singletonList(plan), wifiOnly);
+                target[0].dismiss();
+            });
+        }
         WthihPaper.button(layout, "Открыть чат", WthihPaper.BADGE, () -> {
             leaving[0] = true;
             target[0].dismiss();
@@ -365,7 +431,7 @@ final class WthihArchiveScreens {
         TextView[] chip = new TextView[SHARP.length];
         for (int i = 0; i < SHARP.length; i++) {
             final int value = SHARP[i];
-            chip[i] = chip(photos, value == 0 ? "Без чётких" : String.valueOf(value), () -> {
+            chip[i] = chip(photos, value == 0 ? "Без чётких" : value == WthihArchive.ALL ? "Все" : String.valueOf(value), () -> {
                 sharp = value;
                 for (int k = 0; k < SHARP.length; k++) {
                     select(chip[k], SHARP[k] == sharp);
@@ -416,13 +482,15 @@ final class WthihArchiveScreens {
         });
         target[0].show();
         new Thread(() -> {
-            int total = 0;
+            int total = 0, full = 0;
             final List<String> lines = new ArrayList<>();
             try {
                 for (WthihArchive.Plan plan : plans) {
                     int count = WthihLoader.count(account, plan.dialogId, first, last, closed);
                     total += count;
-                    lines.add(plan.title + " — " + count);
+                    int pictures = photos > 0 ? Math.min(photos, WthihLoader.countPhotos(account, plan.dialogId, first, last, closed)) : 0;
+                    full += pictures;
+                    lines.add(plan.title + " — " + count + (pictures > 0 ? ", чётких фото " + pictures : ""));
                 }
             } catch (InterruptedException e) {
                 return;
@@ -431,7 +499,7 @@ final class WthihArchiveScreens {
                 AndroidUtilities.runOnUIThread(() -> counting.setText("Не получилось посчитать. Проверь интернет."));
                 return;
             }
-            final int messages = total;
+            final int messages = total, pictures = full;
             AndroidUtilities.runOnUIThread(() -> {
                 if (!target[0].isShowing()) {
                     return;
@@ -442,11 +510,14 @@ final class WthihArchiveScreens {
                     WthihPaper.text(page, line, 14, WthihPaper.INK, WthihPaper.mono());
                 }
                 // Each chat keeps at most the chosen number of full photos, and not more than it has.
-                int full = Math.min(photos * plans.size(), messages / 5);
-                WthihPaper.text(layout, "Всего " + messages + " сообщений\nВремя: " + WthihSearch.time(WthihSearch.seconds(messages, full))
-                                + "\nМесто: примерно " + WthihSearch.size(WthihSearch.bytes(messages, full)),
+                long need = WthihSearch.bytes(messages, pictures), free = chat.context().getFilesDir().getUsableSpace();
+                WthihPaper.text(layout, "Всего " + messages + " сообщений\nВремя: " + WthihSearch.time(WthihSearch.seconds(messages, pictures))
+                                + "\nМесто: примерно " + WthihSearch.size(need) + "\nСвободно: " + WthihSearch.size(free),
                         22, WthihPaper.RED, WthihPaper.hand()).setGravity(Gravity.CENTER);
-                note(layout, "Это прикидка. Не закрывай приложение, пока качается. Если закроется, докачается с того же места.");
+                if (need > free - 500_000_000L) {
+                    note(layout, "⚠️ Места может не хватить. Выбери меньше фото или дат.");
+                }
+                note(layout, "Это прикидка. Можно выйти из приложения, скачивание продолжится в фоне.");
                 WthihPaper.button(layout, "Скачать", WthihPaper.RED, () -> {
                     if (WthihArchive.running()) {
                         Toast.makeText(chat.context(), "Уже что-то качается", Toast.LENGTH_SHORT).show();

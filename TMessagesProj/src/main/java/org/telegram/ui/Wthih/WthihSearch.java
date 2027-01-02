@@ -192,8 +192,15 @@ final class WthihSearch {
 
     // Estimates shown before a download. Rough on purpose.
 
+    /** Seconds one message and one full photo take, before anything is measured. */
+    static final double PER_MESSAGE = 0.011, PER_PHOTO = 0.7;
+
     static int seconds(int messages, int sharpPhotos) {
-        return Math.round((messages + 99) / 100 * 0.8f + sharpPhotos * 0.7f);
+        return left(messages, sharpPhotos, PER_MESSAGE, PER_PHOTO);
+    }
+
+    static int left(int messages, int photos, double perMessage, double perPhoto) {
+        return (int) Math.round(Math.max(0, messages) * perMessage + Math.max(0, photos) * perPhoto);
     }
 
     static long bytes(int messages, int sharpPhotos) {

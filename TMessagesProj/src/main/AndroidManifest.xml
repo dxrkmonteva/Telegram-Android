@@ -507,6 +507,10 @@
             android:foregroundServiceType="dataSync"
         />
         <service
+            android:name="org.telegram.ui.Wthih.WthihArchiveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".ImportingService"
             android:enabled="true"
             android:exported="true"

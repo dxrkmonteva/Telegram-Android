@@ -159,6 +159,31 @@ final class WthihLoader {
         return Math.max(0, total - newer);
     }
 
+    private static TLRPC.TL_messages_search photoSearch(int account, long dialogId, int from, int to) {
+        TLRPC.TL_messages_search request = new TLRPC.TL_messages_search();
+        request.peer = MessagesController.getInstance(account).getInputPeer(dialogId);
+        request.q = "";
+        request.filter = new TLRPC.TL_inputMessagesFilterPhotos();
+        request.min_date = from;
+        request.max_date = to;
+        return request;
+    }
+
+    /** A page of messages with photos, newest first, starting below offsetId. */
+    static List<TLRPC.Message> photos(int account, long dialogId, int offsetId, int from, int to, AtomicBoolean cancelled) throws Exception {
+        TLRPC.TL_messages_search request = photoSearch(account, dialogId, from, to);
+        request.offset_id = offsetId;
+        request.limit = 100;
+        return send(account, request, cancelled).messages;
+    }
+
+    static int countPhotos(int account, long dialogId, int from, int to, AtomicBoolean cancelled) throws Exception {
+        TLRPC.TL_messages_search request = photoSearch(account, dialogId, from, to);
+        request.limit = 1;
+        TLRPC.messages_Messages result = send(account, request, cancelled);
+        return Math.max(result.count, result.messages.size());
+    }
+
     private static final int HITS_PER_QUERY = 8, MAX_HITS = 14;
 
     /** Messages around the places where Telegram's own search finds any of the words, oldest first. */

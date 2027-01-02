@@ -56,7 +56,8 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 ## Own archive
 
 - Choose private chats, groups and channels and a date range; the message count, rough time and size are shown before the download.
-- Text is kept compressed, photos as Telegram's tiny previews plus full copies of the newest ones (0–500 per chat). Videos, voices and files stay as a short description.
-- Pause and resume, Wi-Fi only option, later runs add new messages. Works while the app is open.
+- Text is kept compressed, photos as Telegram's tiny previews plus full copies of the newest ones (0, 50, 200, 500 or all). Videos, voices and files stay as a short description.
+- Pause and resume, Wi-Fi only option, later runs add new messages.
+- Keeps downloading in the background (foreground service with a progress notification); live numbers of what is done and left.
 - "Ask the archive" has a switch: ordinary (Telegram's search) or own archive (word endings and typos, ranked on the phone).
 - Chats with forwarding forbidden and secret chats are left out.
