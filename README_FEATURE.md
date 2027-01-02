@@ -61,3 +61,10 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 - Keeps downloading in the background (foreground service with a progress notification); live numbers of what is done and left.
 - "Ask the archive" has a switch: ordinary (Telegram's search) or own archive (word endings and typos, ranked on the phone).
 - Chats with forwarding forbidden and secret chats are left out.
+
+## Search by meaning
+
+- Prepared per archived chat (Gemini embeddings, gemini-embedding-2): the chat is cut into short pieces, newest first; one byte per vector number is kept on the phone. Stops at the daily limit and goes on later.
+- Optional search over photos by meaning (a chosen number of the newest full copies per chat). Channels are offered only with their switch on.
+- "Ask the archive" has a third mode: by meaning and words at once, the answer starts with the gist and may look at the closest photos.
+- "What to reply?" has Ordinary and Smart: Smart reads the last 1000 messages, states the gist and writes in the user's manner, with similar earlier situations from the archive.

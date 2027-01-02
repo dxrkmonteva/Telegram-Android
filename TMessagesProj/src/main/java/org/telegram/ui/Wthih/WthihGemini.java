@@ -12,7 +12,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
-/** Minimal client of the Gemini generateContent method. */
+/** Minimal client of the Gemini generateContent and embedding methods. */
 final class WthihGemini {
 
     private volatile HttpURLConnection connection;
@@ -55,6 +55,63 @@ final class WthihGemini {
                 throw new IOException(describe(code, read(c.getErrorStream())));
             }
             return text(new JSONObject(read(c.getInputStream())));
+        } finally {
+            connection = null;
+            c.disconnect();
+        }
+    }
+
+    /** Too many requests: worth trying again a little later. */
+    static final class Limit extends IOException {
+        Limit(String message) {
+            super(message);
+        }
+    }
+
+    private static final String EMBEDDING = "gemini-embedding-2";
+
+    /** One vector for every list of parts (a text, or a picture). */
+    java.util.List<float[]> embed(String key, java.util.List<JSONArray> contents) throws Exception {
+        JSONArray requests = new JSONArray();
+        for (JSONArray parts : contents) {
+            requests.put(new JSONObject()
+                    .put("model", "models/" + EMBEDDING)
+                    .put("content", new JSONObject().put("parts", parts))
+                    .put("output_dimensionality", WthihIndex.SIZE));
+        }
+        HttpURLConnection c = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/"
+                + EMBEDDING + ":batchEmbedContents").openConnection();
+        connection = c;
+        try {
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(120000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setRequestProperty("x-goog-api-key", key);
+            WthihStore.countRequest();
+            try (OutputStream out = c.getOutputStream()) {
+                out.write(new JSONObject().put("requests", requests).toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = c.getResponseCode();
+            if (code != 200) {
+                String message = describe(code, read(c.getErrorStream()));
+                throw code == 429 || code == 503 ? new Limit(message) : new IOException(message);
+            }
+            JSONArray embeddings = new JSONObject(read(c.getInputStream())).getJSONArray("embeddings");
+            if (embeddings.length() != contents.size()) {
+                throw new IOException("Gemini вернул не все векторы.");
+            }
+            java.util.List<float[]> result = new java.util.ArrayList<>();
+            for (int i = 0; i < embeddings.length(); i++) {
+                JSONArray values = embeddings.getJSONObject(i).getJSONArray("values");
+                float[] vector = new float[values.length()];
+                for (int k = 0; k < vector.length; k++) {
+                    vector[k] = (float) values.getDouble(k);
+                }
+                result.add(vector);
+            }
+            return result;
         } finally {
             connection = null;
             c.disconnect();

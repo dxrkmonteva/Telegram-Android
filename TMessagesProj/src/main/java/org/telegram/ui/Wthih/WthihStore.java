@@ -41,6 +41,15 @@ final class WthihStore {
         return prefs().getBoolean("bold", true);
     }
 
+    /** Where "ask the archive" looks: see the SEARCH_ constants of WthihEngine. */
+    static int searchMode() {
+        return prefs().getInt("search_mode", prefs().getBoolean("archive_search", false) ? 1 : 0);
+    }
+
+    static boolean smartReply() {
+        return prefs().getBoolean("smart_reply", false);
+    }
+
     static boolean swearing() {
         return prefs().getBoolean("swearing", false);
     }

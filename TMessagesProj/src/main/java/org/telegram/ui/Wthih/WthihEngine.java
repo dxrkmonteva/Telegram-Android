@@ -373,9 +373,162 @@ final class WthihEngine {
         return job;
     }
 
-    /** Finds an answer anywhere in the chat: one request picks search words, one answers from what was found. */
-    static Job archive(int account, long dialogId, long topicId, String question, boolean saved, Verdict callback) {
+    static final int SEARCH_TELEGRAM = 0, SEARCH_ARCHIVE = 1, SEARCH_SMART = 2;
+    private static final int SMART_PIECES = 8, SMART_PHOTOS = 3, SMART_HISTORY = 1000, SIMILAR = 6;
+
+    /** Looks by meaning and by words at once, shows the model the closest photos too. */
+    private static JSONObject smartSearch(Job job, String key, String model, String style, int account, long dialogId,
+                                          String question) throws Exception {
+        List<JSONObject> records = WthihArchive.records(account, dialogId);
+        byte[] query = WthihSmart.vector(job.gemini, key, question);
+        checkCancelled(job);
+        Map<Integer, Integer> position = new HashMap<>();
+        List<String> texts = new ArrayList<>(records.size());
+        for (int i = 0; i < records.size(); i++) {
+            position.put(records.get(i).optInt("i"), i);
+            texts.add(records.get(i).optString("s") + " " + records.get(i).optString("t"));
+        }
+        java.util.TreeSet<Integer> chosen = new java.util.TreeSet<>();
+        for (WthihIndex.Entry e : WthihIndex.nearest(WthihSmart.text(account, dialogId), query, SMART_PIECES)) {
+            Integer from = position.get(e.first), to = position.get(e.last);
+            for (int i = from == null || to == null ? 1 : from; from != null && to != null && i <= to; i++) {
+                chosen.add(i);
+            }
+        }
+        chosen.addAll(WthihSearch.around(WthihSearch.rank(texts, java.util.Collections.singletonList(question), 12), records.size(), 2, 2));
+        List<WthihCore.Msg> messages = new ArrayList<>();
+        for (int i : chosen) {
+            messages.add(WthihArchive.message(records.get(i)));
+        }
+
+        // Photos close to the question by meaning, when they were indexed.
+        JSONArray photos = new JSONArray();
+        JSONArray images = new JSONArray();
+        JSONObject meta = WthihArchive.meta(account, dialogId);
+        if (meta != null && meta.optInt("smartPhotos") > 0) {
+            for (WthihIndex.Entry e : WthihIndex.nearest(WthihSmart.pictures(account, dialogId), query, SMART_PHOTOS)) {
+                java.io.File file = WthihArchive.photo(account, dialogId, e.first);
+                JSONObject image = file.isFile() ? WthihSmart.image(file) : null;
+                if (image != null) {
+                    images.put(new JSONObject().put("text", "Фото из сообщения #" + e.first + ":")).put(image);
+                    photos.put(new JSONObject().put("id", e.first).put("photo", file.getAbsolutePath()));
+                }
+            }
+        }
+        checkCancelled(job);
+        if (messages.isEmpty() && photos.length() == 0) {
+            return new JSONObject().put("answer", "Ничего похожего в архиве не нашлось.").put("evidence", new JSONArray());
+        }
+        JSONArray parts = new JSONArray().put(new JSONObject().put("text",
+                WthihCore.smartArchivePrompt(WthihCore.transcript(messages), question, style)));
+        for (int i = 0; i < images.length(); i++) {
+            parts.put(images.get(i));
+        }
+        String answer = job.gemini.generate(key, model, parts, null).trim();
+        return new JSONObject().put("answer", answer).put("evidence", WthihCore.evidence(answer, messages)).put("photos", photos);
+    }
+
+    /** Three replies that rest on the gist of a long stretch of the chat and on the user's own manner. */
+    static Job smartReply(int account, long dialogId, long topicId, int messageId, Verdict callback) {
+        final boolean swearing = WthihStore.swearing();
         return work(chatKey(account, dialogId, topicId), (job, key, model, style) -> {
+            List<WthihCore.Msg> history = new ArrayList<>();
+            int cursor = messageId + 1;
+            while (history.size() < SMART_HISTORY) {
+                List<WthihLoader.Item> page = WthihLoader.page(account, dialogId, topicId, cursor, 0, job.cancelled);
+                int lowest = cursor;
+                for (WthihLoader.Item item : page) {
+                    lowest = Math.min(lowest, item.raw.id);
+                    if (item.message != null && history.size() < SMART_HISTORY) {
+                        history.add(item.message);
+                    }
+                }
+                if (page.isEmpty() || lowest == cursor) {
+                    break;
+                }
+                cursor = lowest;
+            }
+            java.util.Collections.reverse(history);
+            if (history.isEmpty() || history.get(history.size() - 1).id != messageId) {
+                throw new IOException("На это сообщение нечего отвечать.");
+            }
+            String me = "";
+            for (WthihCore.Msg m : history) {
+                if (m.out) {
+                    me = m.sender;
+                }
+            }
+            String similar = similar(job, key, account, dialogId, history);
+            checkCancelled(job);
+            String answer = job.gemini.generate(key, model,
+                    WthihCore.smartReplyPrompt(WthihCore.transcript(history), similar, messageId, me, swearing),
+                    WthihCore.smartReplySchema());
+            JSONObject parsed = new JSONObject(answer);
+            return WthihCore.cleanReplies(parsed).put("gist", parsed.optString("gist").trim()).put("read", history.size());
+        }, callback);
+    }
+
+    /** Earlier places of the archived chat that look like this one and where the user said something. */
+    private static String similar(Job job, String key, int account, long dialogId, List<WthihCore.Msg> history) throws Exception {
+        List<JSONObject> records = WthihArchive.records(account, dialogId);
+        // Only what is older than the history the model already reads.
+        int older = history.get(0).id;
+        while (!records.isEmpty() && records.get(records.size() - 1).optInt("i") >= older) {
+            records.remove(records.size() - 1);
+        }
+        if (records.isEmpty()) {
+            return "";
+        }
+        java.util.TreeSet<Integer> chosen = new java.util.TreeSet<>();
+        if (WthihSmart.indexed(account, dialogId)) {
+            StringBuilder situation = new StringBuilder();
+            for (WthihCore.Msg m : history.subList(Math.max(0, history.size() - 5), history.size())) {
+                situation.append(m.sender).append(": ").append(m.text).append('\n');
+            }
+            byte[] query = WthihSmart.vector(job.gemini, key, situation.toString());
+            Map<Integer, Integer> position = new HashMap<>();
+            for (int i = 0; i < records.size(); i++) {
+                position.put(records.get(i).optInt("i"), i);
+            }
+            int found = 0;
+            for (WthihIndex.Entry e : WthihIndex.nearest(WthihSmart.text(account, dialogId), query, SIMILAR * 5)) {
+                Integer from = position.get(e.first), to = position.get(e.last);
+                if (from == null || to == null || found >= SIMILAR) {
+                    continue;
+                }
+                boolean mine = false;
+                for (int i = from; i <= to; i++) {
+                    mine |= records.get(i).optBoolean("o");
+                }
+                if (mine) {
+                    found++;
+                    for (int i = from; i <= to; i++) {
+                        chosen.add(i);
+                    }
+                }
+            }
+        } else {
+            List<String> texts = new ArrayList<>(records.size());
+            for (JSONObject record : records) {
+                texts.add(record.optString("t"));
+            }
+            List<String> words = java.util.Collections.singletonList(history.get(history.size() - 1).text);
+            chosen.addAll(WthihSearch.around(WthihSearch.rank(texts, words, SIMILAR), records.size(), 1, 4));
+        }
+        List<WthihCore.Msg> messages = new ArrayList<>();
+        for (int i : chosen) {
+            messages.add(WthihArchive.message(records.get(i)));
+        }
+        return WthihCore.transcript(messages);
+    }
+
+    /** Finds an answer anywhere in the chat: one request picks search words, one answers from what was found. */
+    static Job archive(int account, long dialogId, long topicId, String question, int mode, Verdict callback) {
+        final boolean saved = mode == SEARCH_ARCHIVE;
+        return work(chatKey(account, dialogId, topicId), (job, key, model, style) -> {
+            if (mode == SEARCH_SMART) {
+                return smartSearch(job, key, model, style, account, dialogId, question);
+            }
             String words = job.gemini.generate(key, model, WthihCore.searchPrompt(question), WthihCore.searchSchema());
             List<String> queries = WthihCore.cleanQueries(new JSONObject(words));
             checkCancelled(job);

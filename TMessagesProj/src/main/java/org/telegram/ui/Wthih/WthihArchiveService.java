@@ -104,7 +104,10 @@ public class WthihArchiveService extends Service {
             builder.setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
         }
         WthihArchive.Progress progress = WthihArchive.progress();
-        if (ongoing && progress != null) {
+        int[] preparing = WthihArchive.preparing();
+        if (ongoing && preparing != null) {
+            builder.setProgress(preparing[1], preparing[0], false);
+        } else if (ongoing && progress != null) {
             String text = progress.messages + " из " + progress.messagesTotal + " сообщений"
                     + (progress.photosTotal > 0 ? ", фото " + progress.photos + "/" + progress.photosTotal : "");
             builder.setContentText(text)

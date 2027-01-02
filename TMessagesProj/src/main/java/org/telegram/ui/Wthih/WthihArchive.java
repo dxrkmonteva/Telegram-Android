@@ -48,7 +48,7 @@ final class WthihArchive {
         return new File(new File(ApplicationLoader.applicationContext.getFilesDir(), "wthih"), "archive");
     }
 
-    private static File dir(int account, long dialogId) {
+    static File dir(int account, long dialogId) {
         return new File(root(), account + "_" + dialogId);
     }
 
@@ -329,19 +329,92 @@ final class WthihArchive {
     // One thread at a time touches the files; a paused one leaves before the next begins.
     private static final Object LOCK = new Object();
 
+    private interface Task {
+        void run(Run run) throws Exception;
+    }
+
     static void start(int account, List<Plan> plans, boolean wifiOnly) {
-        if (running != null || plans.isEmpty()) {
+        if (!plans.isEmpty()) {
+            start("Считаю, сколько качать…", wifiOnly, run -> run(account, plans, run));
+        }
+    }
+
+    /** Prepares the meaning index of downloaded chats; it is kept up to date by later downloads. */
+    static void prepare(int account, List<Long> dialogs, int photoLimit, boolean wifiOnly) {
+        if (dialogs.isEmpty()) {
+            return;
+        }
+        start("Готовлю умный поиск…", wifiOnly, run -> {
+            for (long dialog : dialogs) {
+                JSONObject meta = meta(account, dialog);
+                if (meta != null) {
+                    writeMeta(dir(account, dialog), meta.put("smart", true).put("smartPhotos", photoLimit));
+                }
+            }
+            index(account, dialogs, run);
+        });
+    }
+
+    // Done and expected vectors of the running preparation.
+    private static volatile int[] preparing;
+
+    static int[] preparing() {
+        return preparing;
+    }
+
+    private static void index(int account, List<Long> dialogs, Run run) throws Exception {
+        List<JSONObject> chosen = new ArrayList<>();
+        int total = 0;
+        for (long dialog : dialogs) {
+            JSONObject meta = meta(account, dialog);
+            if (meta != null && meta.optBoolean("smart")) {
+                int[] missing = WthihSmart.missing(account, dialog, meta.optInt("smartPhotos"));
+                if (missing[0] + missing[1] > 0) {
+                    total += missing[0] + missing[1];
+                    chosen.add(meta);
+                }
+            }
+        }
+        if (total == 0) {
+            return;
+        }
+        final int all = total;
+        final int[] done = new int[1];
+        progress = null;
+        preparing = new int[]{0, all};
+        for (JSONObject meta : chosen) {
+            String line = meta.optString("title") + ": умный поиск ";
+            status(run.cancelled, line + done[0] + " из " + all);
+            WthihSmart.index(account, meta.optLong("dialog"), meta.optInt("smartPhotos"), run.cancelled, new WthihSmart.Step() {
+                @Override
+                public void await() throws Exception {
+                    waitForNetwork(account, run);
+                }
+
+                @Override
+                public void done(int added, String note) {
+                    done[0] += added;
+                    preparing = new int[]{done[0], all};
+                    status(run.cancelled, note != null ? note : line + done[0] + " из " + all);
+                }
+            });
+        }
+    }
+
+    private static void start(String first, boolean wifiOnly, Task task) {
+        if (running != null) {
             return;
         }
         final AtomicBoolean cancelled = new AtomicBoolean();
         running = cancelled;
-        status = "Считаю, сколько качать…";
+        status = first;
         progress = null;
+        preparing = null;
         new Thread(() -> {
             String result = "Готово ✅";
             try {
                 synchronized (LOCK) {
-                    run(account, plans, new Run(cancelled, wifiOnly));
+                    task.run(new Run(cancelled, wifiOnly));
                 }
             } catch (InterruptedException e) {
                 return;
@@ -399,6 +472,12 @@ final class WthihArchive {
             numbers[2] = numbers[3];
             run.publish();
         }
+        // Chats prepared for the smart search get what is new into their index.
+        List<Long> dialogs = new ArrayList<>();
+        for (Plan plan : plans) {
+            dialogs.add(plan.dialogId);
+        }
+        index(account, dialogs, run);
     }
 
     private static int saved(int account, long dialogId) {
@@ -460,7 +539,7 @@ final class WthihArchive {
                 waitForNetwork(account, run);
                 long began = System.currentTimeMillis();
                 int cursor = meta.optInt("upCursor");
-                List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, cursor, 0, run.cancelled);
+                List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, 0, cursor, 0, run.cancelled);
                 List<WthihLoader.Item> fresh = new ArrayList<>();
                 boolean reached = page.isEmpty();
                 int lowest = cursor;
@@ -498,7 +577,7 @@ final class WthihArchive {
             waitForNetwork(account, run);
             long began = System.currentTimeMillis();
             int cursor = meta.optInt("oldest");
-            List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, cursor, cursor == 0 ? plan.to : 0, run.cancelled);
+            List<WthihLoader.Item> page = WthihLoader.page(account, plan.dialogId, 0, cursor, cursor == 0 ? plan.to : 0, run.cancelled);
             List<WthihLoader.Item> wanted = new ArrayList<>();
             boolean done = page.isEmpty();
             int lowest = cursor;

@@ -117,8 +117,8 @@ final class WthihLoader {
     }
 
     /** One page of up to a hundred messages older than offsetId, or than offsetDate, newest first. */
-    static List<Item> page(int account, long dialogId, int offsetId, int offsetDate, AtomicBoolean cancelled) throws Exception {
-        TLRPC.messages_Messages page = request(account, dialogId, 0, offsetId, offsetDate, 0, 100, cancelled);
+    static List<Item> page(int account, long dialogId, long topicId, int offsetId, int offsetDate, AtomicBoolean cancelled) throws Exception {
+        TLRPC.messages_Messages page = request(account, dialogId, topicId, offsetId, offsetDate, 0, 100, cancelled);
         Map<Long, String> names = new HashMap<>();
         for (TLRPC.User user : page.users) {
             names.put(user.id, UserObject.getUserName(user));
@@ -133,7 +133,7 @@ final class WthihLoader {
         for (TLRPC.Message message : page.messages) {
             Item item = new Item();
             item.raw = message;
-            item.message = convert(message, dialogId, 0, names, myId, myName);
+            item.message = convert(message, dialogId, topicId, names, myId, myName);
             if (item.message != null && item.message.voiceId != 0) {
                 String transcript = WthihStore.transcript(item.message.voiceId);
                 if (transcript != null) {

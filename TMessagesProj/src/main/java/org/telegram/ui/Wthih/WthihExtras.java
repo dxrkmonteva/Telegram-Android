@@ -767,23 +767,30 @@ final class WthihExtras {
         title(layout, "Спросить архив");
         WthihPaper.text(layout, "Ищу по всей переписке. Один вопрос стоит 2 запроса.", 13, WthihPaper.SOFT, WthihPaper.mono()).setGravity(Gravity.CENTER);
         // Ordinary: Telegram's search. Own archive: the downloaded history, with endings and typos.
+        // Smart: the same archive searched by meaning.
         LinearLayout modes = new LinearLayout(context);
         modes.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
         layout.addView(modes, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        final boolean[] own = {WthihStore.prefs().getBoolean("archive_search", false)};
-        final TextView[] chips = new TextView[2];
+        final int[] picked = {WthihStore.searchMode()};
+        final TextView[] chips = new TextView[3];
         LinearLayout hint = WthihPaper.column(context);
         layout.addView(hint, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         Runnable mode = () -> {
-            WthihArchiveScreens.select(chips[0], !own[0]);
-            WthihArchiveScreens.select(chips[1], own[0]);
+            for (int i = 0; i < chips.length; i++) {
+                WthihArchiveScreens.select(chips[i], picked[0] == i);
+            }
             hint.removeAllViews();
-            if (!own[0]) {
+            if (picked[0] == WthihEngine.SEARCH_TELEGRAM) {
                 return;
             }
             JSONObject meta = WthihArchive.meta(chat.account(), chat.dialogId());
             String state = meta == null ? "Этот чат ещё не скачан."
                     : "В архиве " + meta.optInt("count") + " сообщений" + (meta.optBoolean("done") ? "." : ", скачан не до конца.");
+            if (meta != null && picked[0] == WthihEngine.SEARCH_SMART) {
+                int pieces = WthihSmart.pieceCount(chat.account(), chat.dialogId());
+                state = pieces == 0 ? "Умный поиск для этого чата ещё не подготовлен."
+                        : "Умный поиск: " + pieces + " кусков, " + WthihSmart.pictureCount(chat.account(), chat.dialogId()) + " фото.";
+            }
             WthihPaper.text(hint, state, 13, WthihPaper.RED, WthihPaper.mono()).setGravity(Gravity.CENTER);
             WthihPaper.link(hint, "Открыть архив", () -> {
                 leaving[0] = true;
@@ -791,11 +798,12 @@ final class WthihExtras {
                 new WthihArchiveScreens(controller, chat).home(() -> archive(back));
             });
         };
-        for (int i = 0; i < 2; i++) {
-            final boolean value = i == 1;
-            chips[i] = WthihArchiveScreens.chip(modes, value ? "Мой архив" : "Обычный", () -> {
-                own[0] = value;
-                WthihStore.prefs().edit().putBoolean("archive_search", value).apply();
+        String[] labels = {"Обычный", "Мой архив", "Умный"};
+        for (int i = 0; i < labels.length; i++) {
+            final int value = i;
+            chips[i] = WthihArchiveScreens.chip(modes, labels[i], () -> {
+                picked[0] = value;
+                WthihStore.prefs().edit().putInt("search_mode", value).apply();
                 mode.run();
             });
         }
@@ -818,8 +826,12 @@ final class WthihExtras {
             if (question.isEmpty() || job[0] != null) {
                 return;
             }
-            if (own[0] && WthihArchive.meta(chat.account(), chat.dialogId()) == null) {
+            if (picked[0] != WthihEngine.SEARCH_TELEGRAM && WthihArchive.meta(chat.account(), chat.dialogId()) == null) {
                 Toast.makeText(context, "Сначала скачай этот чат в архив", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (picked[0] == WthihEngine.SEARCH_SMART && !WthihSmart.indexed(chat.account(), chat.dialogId())) {
+                Toast.makeText(context, "Сначала подготовь умный поиск: Архив → Умный поиск", Toast.LENGTH_LONG).show();
                 return;
             }
             LinearLayout block = WthihPaper.page(answers, WthihPaper.PAPER);
@@ -827,7 +839,7 @@ final class WthihExtras {
             answers.addView(block, 0);
             WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
             TextView answer = WthihPaper.text(block, "Копаюсь в архиве…", 15, WthihPaper.INK, WthihPaper.mono());
-            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, own[0], new WthihEngine.Verdict() {
+            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, picked[0], new WthihEngine.Verdict() {
                 @Override
                 public void onVerdict(JSONObject result) {
                     job[0] = null;
@@ -848,6 +860,24 @@ final class WthihExtras {
                         view.setTypeface(null);
                         view.setBackgroundColor(0xffefe2c6);
                         WthihArchiveScreens.preview(block, item.optString("photo"), item.optString("preview"));
+                    }
+                    JSONArray photos = result.optJSONArray("photos");
+                    if (photos != null && photos.length() > 0) {
+                        WthihPaper.text(block, "Похожие по смыслу фото (тап — к сообщению):", 13, WthihPaper.SOFT, WthihPaper.mono());
+                    }
+                    for (int i = 0; photos != null && i < photos.length(); i++) {
+                        JSONObject item = photos.optJSONObject(i);
+                        LinearLayout holder = WthihPaper.column(context);
+                        block.addView(holder, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                        WthihArchiveScreens.preview(holder, item.optString("photo"), "");
+                        View image = holder.getChildAt(0);
+                        if (image != null) {
+                            image.setOnClickListener(v -> WthihPaper.once(() -> {
+                                leaving[0] = true;
+                                target.dismiss();
+                                chat.scrollTo(item.optInt("id"));
+                            }));
+                        }
                     }
                 }
 
@@ -875,6 +905,23 @@ final class WthihExtras {
 
     // Three replies to a message.
 
+    /** "Ordinary / Smart" under the title of the replies window; another choice asks again. */
+    private void replyModes(LinearLayout layout, BottomSheet target, int messageId) {
+        LinearLayout modes = new LinearLayout(chat.context());
+        modes.setGravity(Gravity.CENTER);
+        layout.addView(modes, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        boolean smart = WthihStore.smartReply();
+        for (boolean value : new boolean[]{false, true}) {
+            WthihArchiveScreens.select(WthihArchiveScreens.chip(modes, value ? "Умный" : "Обычный", () -> {
+                if (value != WthihStore.smartReply()) {
+                    WthihStore.prefs().edit().putBoolean("smart_reply", value).apply();
+                    target.dismiss();
+                    replies(messageId);
+                }
+            }), value == smart);
+        }
+    }
+
     void replies(int messageId) {
         if (WthihStore.apiKey().isEmpty()) {
             controller.showSettings(() -> replies(messageId));
@@ -883,7 +930,8 @@ final class WthihExtras {
         Context context = chat.context();
         LinearLayout layout = WthihPaper.column(context);
         BottomSheet target = sheet(layout);
-        WthihEngine.Job job = WthihEngine.replies(chat.account(), chat.dialogId(), chat.topicId(), messageId, new WthihEngine.Verdict() {
+        final boolean smart = WthihStore.smartReply();
+        WthihEngine.Verdict verdict = new WthihEngine.Verdict() {
             @Override
             public void onVerdict(JSONObject result) {
                 controller.busy(false);
@@ -895,6 +943,12 @@ final class WthihExtras {
                 }
                 layout.removeAllViews();
                 title(layout, "Что ответить?");
+                replyModes(layout, target, messageId);
+                if (!result.optString("gist").isEmpty()) {
+                    LinearLayout page = WthihPaper.page(layout, 0xffefe2c6);
+                    WthihPaper.text(page, "Суть · прочитано " + result.optInt("read"), 14, WthihPaper.RED, WthihPaper.stamp());
+                    WthihPaper.text(page, result.optString("gist"), 15, WthihPaper.INK, null);
+                }
                 for (String[] kind : WthihCore.REPLIES) {
                     String value = result.optString(kind[0]);
                     if (value.isEmpty()) {
@@ -920,15 +974,19 @@ final class WthihExtras {
                 layout.removeAllViews();
                 WthihPaper.text(layout, "Не получилось", 22, WthihPaper.RED, WthihPaper.stamp());
                 WthihPaper.text(layout, message, 15, WthihPaper.INK, null);
+                replyModes(layout, target, messageId);
             }
-        });
+        };
+        WthihEngine.Job job = smart
+                ? WthihEngine.smartReply(chat.account(), chat.dialogId(), chat.topicId(), messageId, verdict)
+                : WthihEngine.replies(chat.account(), chat.dialogId(), chat.topicId(), messageId, verdict);
         if (job == null) {
             Toast.makeText(context, "Уже разбираю — дождись или отмени", Toast.LENGTH_SHORT).show();
             return;
         }
         controller.busy(true);
         title(layout, "Что ответить?");
-        waiting(layout, target, job, "Подбираю слова…");
+        waiting(layout, target, job, smart ? "Вчитываюсь в последнюю тысячу…" : "Подбираю слова…");
         target.show();
     }
 

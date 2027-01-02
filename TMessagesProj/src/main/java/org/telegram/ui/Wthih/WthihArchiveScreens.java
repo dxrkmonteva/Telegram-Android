@@ -30,8 +30,10 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** The archive windows: what is saved, choosing chats and dates, the estimate and the progress. */
@@ -132,6 +134,12 @@ final class WthihArchiveScreens {
         Runnable update = () -> {
             status[0].setText(WthihArchive.status());
             WthihArchive.Progress progress = WthihArchive.progress();
+            int[] preparing = WthihArchive.preparing();
+            if (busy[0] && preparing != null) {
+                numbers[0].setText("Готово " + preparing[0] + " из " + preparing[1] + "\nОсталось " + (preparing[1] - preparing[0]));
+                bar[0].setProgress((int) (preparing[0] * 1000L / Math.max(1, preparing[1])));
+                return;
+            }
             if (!busy[0] || progress == null) {
                 return;
             }
@@ -222,6 +230,11 @@ final class WthihArchiveScreens {
                     });
                 }
                 if (!all.isEmpty()) {
+                    WthihPaper.button(body, "🧠 Умный поиск", WthihPaper.RED, () -> {
+                        leaving[0] = true;
+                        target[0].dismiss();
+                        smart(() -> home(back));
+                    });
                     WthihPaper.button(body, "Добрать новое", WthihPaper.BADGE, () -> {
                         WthihArchive.start(account, all, wifiOnly);
                         render[0].run();
@@ -246,6 +259,85 @@ final class WthihArchiveScreens {
         render[0].run();
         target[0].show();
         body.postDelayed(tick[0], 700);
+    }
+
+    // The meaning index.
+
+    private void smart(Runnable back) {
+        BottomSheet[] target = new BottomSheet[1];
+        LinearLayout layout = window("Умный поиск", target);
+        boolean[] leaving = controller.returnTo(target[0], back);
+        note(layout, "Ищет по смыслу, а не по словам. Тексты (и фото, если включить) отправляются в Google Gemini. "
+                + "Бесплатный дневной лимит небольшой: большие чаты готовятся за несколько дней, новое раньше старого.");
+        LinearLayout body = WthihPaper.column(chat.context());
+        layout.addView(body, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        final int account = chat.account();
+        final Set<Long> picked = new LinkedHashSet<>();
+        if (WthihArchive.meta(account, chat.dialogId()) != null) {
+            picked.add(chat.dialogId());
+        }
+        Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            body.removeAllViews();
+            boolean channels = WthihStore.prefs().getBoolean("smart_channels", false);
+            boolean photos = WthihStore.prefs().getBoolean("smart_photos", false);
+            int limit = WthihStore.prefs().getInt("smart_photo_count", 200);
+            LinearLayout switches = chips(body);
+            select(chip(switches, (channels ? "✅" : "⬜️") + " Каналы тоже", () -> {
+                WthihStore.prefs().edit().putBoolean("smart_channels", !channels).apply();
+                render[0].run();
+            }), false);
+            select(chip(switches, (photos ? "✅" : "⬜️") + " Искать и по фото", () -> {
+                WthihStore.prefs().edit().putBoolean("smart_photos", !photos).apply();
+                render[0].run();
+            }), false);
+            if (photos) {
+                note(body, "Сколько последних фото в каждом чате (из скачанных чётких):");
+                LinearLayout counts = chips(body);
+                for (int value : SHARP) {
+                    if (value > 0) {
+                        select(chip(counts, value == WthihArchive.ALL ? "Все" : String.valueOf(value), () -> {
+                            WthihStore.prefs().edit().putInt("smart_photo_count", value).apply();
+                            render[0].run();
+                        }), value == limit);
+                    }
+                }
+            }
+            for (JSONObject meta : WthihArchive.chats(account)) {
+                long id = meta.optLong("dialog");
+                if (!channels && kind(id) == 3) {
+                    picked.remove(id);
+                    continue;
+                }
+                int pieces = WthihSmart.pieceCount(account, id), pictures = WthihSmart.pictureCount(account, id);
+                String state = pieces == 0 && pictures == 0 ? "не готов"
+                        : pieces + " кусков" + (pictures > 0 ? ", " + pictures + " фото" : "");
+                row(body, (picked.contains(id) ? "✅ " : "⬜️ ") + meta.optString("title") + "\n" + state, () -> {
+                    if (!picked.remove(id)) {
+                        picked.add(id);
+                    }
+                    render[0].run();
+                });
+            }
+            WthihPaper.button(body, "Подготовить (" + picked.size() + ")", WthihPaper.RED, () -> {
+                if (picked.isEmpty()) {
+                    Toast.makeText(chat.context(), "Отметь хотя бы один чат", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (WthihStore.apiKey().isEmpty()) {
+                    Toast.makeText(chat.context(), "Сначала впиши ключ Gemini в настройках", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (WthihArchive.running()) {
+                    Toast.makeText(chat.context(), "Уже что-то качается", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                WthihArchive.prepare(account, new ArrayList<>(picked), photos ? limit : 0, wifiOnly);
+                target[0].dismiss();
+            });
+        };
+        render[0].run();
+        target[0].show();
     }
 
     private void chatOptions(JSONObject meta, Runnable back) {
