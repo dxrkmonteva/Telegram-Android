@@ -634,6 +634,8 @@ public class WthihController {
         layout.addView(bold);
         CheckBox swearing = checkBox(context, "С матом", WthihStore.swearing());
         layout.addView(swearing);
+        CheckBox detailed = checkBox(context, "Всегда подробно", WthihStore.detailed());
+        layout.addView(detailed);
         CheckBox animations = checkBox(context, "Анимации (перо и доска)", WthihStore.animations());
         layout.addView(animations);
         CheckBox introAlways = checkBox(context, "Заставка при каждом открытии", WthihStore.introAlways());
@@ -650,6 +652,7 @@ public class WthihController {
                     .putBoolean("voices", voices.isChecked())
                     .putBoolean("bold", bold.isChecked())
                     .putBoolean("swearing", swearing.isChecked())
+                    .putBoolean("detailed", detailed.isChecked())
                     .putBoolean("animations", animations.isChecked())
                     .putBoolean("intro_always", introAlways.isChecked())
                     .putBoolean("winter", winter.isChecked())
@@ -823,8 +826,8 @@ public class WthihController {
             }
 
             @Override
-            public void ask(JSONObject report, String question, WthihEngine.Answer callback) {
-                WthihEngine.ask(chat.account(), chat.dialogId(), chat.topicId(), report, question, callback);
+            public void ask(JSONObject report, String question, boolean detailed, WthihEngine.Answer callback) {
+                WthihEngine.ask(chat.account(), chat.dialogId(), chat.topicId(), report, question, detailed, callback);
             }
         });
         sheet = created[0];

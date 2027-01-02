@@ -821,7 +821,12 @@ final class WthihExtras {
         LinearLayout answers = WthihPaper.column(context);
         layout.addView(answers, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
+        // Set by "Подробнее" for one run of the search.
+        final boolean[] more = new boolean[1];
+        final Runnable[] again = new Runnable[1];
         Runnable send = () -> {
+            final boolean detailed = more[0] || WthihStore.detailed();
+            more[0] = false;
             String question = input.getText().toString().trim();
             if (question.isEmpty() || job[0] != null) {
                 return;
@@ -839,7 +844,7 @@ final class WthihExtras {
             answers.addView(block, 0);
             WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
             TextView answer = WthihPaper.text(block, "Копаюсь в архиве…", 15, WthihPaper.INK, WthihPaper.mono());
-            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, picked[0], new WthihEngine.Verdict() {
+            job[0] = WthihEngine.archive(chat.account(), chat.dialogId(), chat.topicId(), question, picked[0], detailed, new WthihEngine.Verdict() {
                 @Override
                 public void onVerdict(JSONObject result) {
                     job[0] = null;
@@ -848,6 +853,17 @@ final class WthihExtras {
                     String value = result.optString("answer");
                     answer.setText(value);
                     answer.setTextIsSelectable(true);
+                    if (!detailed) {
+                        WthihPaper.link(block, "📖 Подробнее", () -> {
+                            if (job[0] != null) {
+                                return;
+                            }
+                            answers.removeView(block);
+                            more[0] = true;
+                            input.setText(question);
+                            again[0].run();
+                        });
+                    }
                     JSONArray evidence = result.optJSONArray("evidence");
                     for (int i = 0; evidence != null && i < evidence.length(); i++) {
                         JSONObject item = evidence.optJSONObject(i);
@@ -895,6 +911,7 @@ final class WthihExtras {
             controller.busy(true);
             AndroidUtilities.hideKeyboard(input);
         };
+        again[0] = send;
         ask.setOnClickListener(v -> send.run());
         input.setOnEditorActionListener((v, actionId, event) -> {
             send.run();
@@ -922,6 +939,9 @@ final class WthihExtras {
         }
     }
 
+    /** One smart reply with the long gist, asked for by its link. */
+    private boolean longGist;
+
     void replies(int messageId) {
         if (WthihStore.apiKey().isEmpty()) {
             controller.showSettings(() -> replies(messageId));
@@ -931,6 +951,8 @@ final class WthihExtras {
         LinearLayout layout = WthihPaper.column(context);
         BottomSheet target = sheet(layout);
         final boolean smart = WthihStore.smartReply();
+        final boolean detailed = longGist || WthihStore.detailed();
+        longGist = false;
         WthihEngine.Verdict verdict = new WthihEngine.Verdict() {
             @Override
             public void onVerdict(JSONObject result) {
@@ -948,6 +970,13 @@ final class WthihExtras {
                     LinearLayout page = WthihPaper.page(layout, 0xffefe2c6);
                     WthihPaper.text(page, "Суть · прочитано " + result.optInt("read"), 14, WthihPaper.RED, WthihPaper.stamp());
                     WthihPaper.text(page, result.optString("gist"), 15, WthihPaper.INK, null);
+                    if (!detailed) {
+                        WthihPaper.link(layout, "📖 Подробнее о сути", () -> {
+                            longGist = true;
+                            target.dismiss();
+                            replies(messageId);
+                        });
+                    }
                 }
                 for (String[] kind : WthihCore.REPLIES) {
                     String value = result.optString(kind[0]);
@@ -978,7 +1007,7 @@ final class WthihExtras {
             }
         };
         WthihEngine.Job job = smart
-                ? WthihEngine.smartReply(chat.account(), chat.dialogId(), chat.topicId(), messageId, verdict)
+                ? WthihEngine.smartReply(chat.account(), chat.dialogId(), chat.topicId(), messageId, detailed, verdict)
                 : WthihEngine.replies(chat.account(), chat.dialogId(), chat.topicId(), messageId, verdict);
         if (job == null) {
             Toast.makeText(context, "Уже разбираю — дождись или отмени", Toast.LENGTH_SHORT).show();

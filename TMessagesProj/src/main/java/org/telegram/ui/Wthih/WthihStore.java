@@ -50,6 +50,10 @@ final class WthihStore {
         return prefs().getBoolean("smart_reply", false);
     }
 
+    static boolean detailed() {
+        return prefs().getBoolean("detailed", false);
+    }
+
     static boolean swearing() {
         return prefs().getBoolean("swearing", false);
     }

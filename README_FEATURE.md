@@ -68,3 +68,9 @@ Fonts: UnifrakturMaguntia, Marck Script, Rubik Distressed, Caveat, PT Mono (SIL 
 - Optional search over photos by meaning (a chosen number of the newest full copies per chat). Channels are offered only with their switch on.
 - "Ask the archive" has a third mode: by meaning and words at once, the answer starts with the gist and may look at the closest photos.
 - "What to reply?" has Ordinary and Smart: Smart reads the last 1000 messages, states the gist and writes in the user's manner, with similar earlier situations from the archive.
+
+## Detailed answers
+
+- "Подробнее" under the report, under answers to questions, archive answers and the smart reply's gist asks again for a long answer (one more request).
+- The "Всегда подробно" setting makes those long from the start.
+- The bold tone with swearing is a bit ruder; serious topics stay calm.

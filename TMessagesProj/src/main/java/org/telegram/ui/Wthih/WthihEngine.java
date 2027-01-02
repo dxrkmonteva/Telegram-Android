@@ -72,7 +72,7 @@ final class WthihEngine {
         jobs.put(chatKey, job);
         final String key = WthihStore.apiKey();
         final String model = WthihStore.model();
-        final String style = WthihStore.style();
+        final String style = WthihStore.style() + (WthihStore.detailed() ? WthihCore.DETAIL_REPORT : "");
         final boolean voices = WthihStore.voices();
         executor.execute(() -> run(job, account, dialogId, topicId, range, force, key, model, style, voices));
         return job;
@@ -378,7 +378,7 @@ final class WthihEngine {
 
     /** Looks by meaning and by words at once, shows the model the closest photos too. */
     private static JSONObject smartSearch(Job job, String key, String model, String style, int account, long dialogId,
-                                          String question) throws Exception {
+                                          String question, boolean detailed) throws Exception {
         List<JSONObject> records = WthihArchive.records(account, dialogId);
         byte[] query = WthihSmart.vector(job.gemini, key, question);
         checkCancelled(job);
@@ -420,7 +420,7 @@ final class WthihEngine {
             return new JSONObject().put("answer", "Ничего похожего в архиве не нашлось.").put("evidence", new JSONArray());
         }
         JSONArray parts = new JSONArray().put(new JSONObject().put("text",
-                WthihCore.smartArchivePrompt(WthihCore.transcript(messages), question, style)));
+                (detailed ? WthihCore.DETAIL_ANSWER : "") + WthihCore.smartArchivePrompt(WthihCore.transcript(messages), question, style)));
         for (int i = 0; i < images.length(); i++) {
             parts.put(images.get(i));
         }
@@ -429,7 +429,7 @@ final class WthihEngine {
     }
 
     /** Three replies that rest on the gist of a long stretch of the chat and on the user's own manner. */
-    static Job smartReply(int account, long dialogId, long topicId, int messageId, Verdict callback) {
+    static Job smartReply(int account, long dialogId, long topicId, int messageId, boolean detailed, Verdict callback) {
         final boolean swearing = WthihStore.swearing();
         return work(chatKey(account, dialogId, topicId), (job, key, model, style) -> {
             List<WthihCore.Msg> history = new ArrayList<>();
@@ -461,7 +461,8 @@ final class WthihEngine {
             String similar = similar(job, key, account, dialogId, history);
             checkCancelled(job);
             String answer = job.gemini.generate(key, model,
-                    WthihCore.smartReplyPrompt(WthihCore.transcript(history), similar, messageId, me, swearing),
+                    (detailed ? WthihCore.DETAIL_GIST : "")
+                            + WthihCore.smartReplyPrompt(WthihCore.transcript(history), similar, messageId, me, swearing),
                     WthihCore.smartReplySchema());
             JSONObject parsed = new JSONObject(answer);
             return WthihCore.cleanReplies(parsed).put("gist", parsed.optString("gist").trim()).put("read", history.size());
@@ -523,11 +524,11 @@ final class WthihEngine {
     }
 
     /** Finds an answer anywhere in the chat: one request picks search words, one answers from what was found. */
-    static Job archive(int account, long dialogId, long topicId, String question, int mode, Verdict callback) {
+    static Job archive(int account, long dialogId, long topicId, String question, int mode, boolean detailed, Verdict callback) {
         final boolean saved = mode == SEARCH_ARCHIVE;
         return work(chatKey(account, dialogId, topicId), (job, key, model, style) -> {
             if (mode == SEARCH_SMART) {
-                return smartSearch(job, key, model, style, account, dialogId, question);
+                return smartSearch(job, key, model, style, account, dialogId, question, detailed);
             }
             String words = job.gemini.generate(key, model, WthihCore.searchPrompt(question), WthihCore.searchSchema());
             List<String> queries = WthihCore.cleanQueries(new JSONObject(words));
@@ -560,7 +561,7 @@ final class WthihEngine {
                         .put("evidence", new JSONArray());
             }
             String answer = job.gemini.generate(key, model,
-                    WthihCore.archivePrompt(WthihCore.transcript(messages), question, style), null).trim();
+                    (detailed ? WthihCore.DETAIL_ANSWER : "") + WthihCore.archivePrompt(WthihCore.transcript(messages), question, style), null).trim();
             JSONArray evidence = WthihCore.evidence(answer, messages);
             for (int i = 0; i < evidence.length(); i++) {
                 JSONObject item = evidence.getJSONObject(i);
@@ -721,12 +722,13 @@ final class WthihEngine {
     }
 
     /** Answers a question about an analysed range; repeated questions come from the saved report. */
-    static void ask(int account, long dialogId, long topicId, JSONObject saved, String question, Answer callback) {
+    static void ask(int account, long dialogId, long topicId, JSONObject saved, String question, boolean detailed, Answer callback) {
         String chatKey = chatKey(account, dialogId, topicId);
         final String key = WthihStore.apiKey();
         final String model = WthihStore.model();
         final String style = WthihStore.style();
-        final String qa = question.trim().toLowerCase() + (style.isEmpty() ? "" : "|" + WthihCore.sha256(style).substring(0, 8));
+        final String qa = question.trim().toLowerCase() + (style.isEmpty() ? "" : "|" + WthihCore.sha256(style).substring(0, 8))
+                + (detailed ? "|more" : "");
         JSONObject cache = saved.optJSONObject("qa");
         if (cache != null && cache.has(qa)) {
             JSONObject quotes = saved.optJSONObject("ev");
@@ -744,7 +746,8 @@ final class WthihEngine {
                     context = "Разбор всей переписки:\n" + saved.getJSONObject("report") + "\n\nПоследние сообщения:\n"
                             + context.substring(context.length() - 40000);
                 }
-                String answer = new WthihGemini().generate(key, model, WthihCore.questionPrompt(context, question, style), null);
+                String answer = new WthihGemini().generate(key, model,
+                        (detailed ? WthihCore.DETAIL_ANSWER : "") + WthihCore.questionPrompt(context, question, style), null);
                 JSONArray evidence = WthihCore.evidence(answer, messages);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {

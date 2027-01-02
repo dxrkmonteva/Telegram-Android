@@ -11,6 +11,7 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -31,7 +32,7 @@ class WthihSheet {
         void share(JSONObject report);
         /** All saved analyses of this chat. */
         java.util.List<JSONObject> saved();
-        void ask(JSONObject report, String question, WthihEngine.Answer callback);
+        void ask(JSONObject report, String question, boolean detailed, WthihEngine.Answer callback);
     }
 
     final BottomSheet sheet;
@@ -183,6 +184,34 @@ class WthihSheet {
             WthihPaper.text(page, "⚠ " + report.optString("note"), 13, WthihPaper.SOFT, null);
         }
 
+        // The long retelling is a separate request, made only when asked for.
+        if (!WthihStore.detailed()) {
+            LinearLayout more = WthihPaper.column(context);
+            TextView[] link = new TextView[1];
+            final boolean[] asking = new boolean[1];
+            link[0] = WthihPaper.link(content, "📖 Подробнее", () -> {
+                if (asking[0]) {
+                    return;
+                }
+                asking[0] = true;
+                link[0].setText("Расписываю подробно…");
+                actions.ask(saved, "Перескажи всю переписку подробно и по порядку.", true, (value, ok, evidence) -> {
+                    asking[0] = false;
+                    if (!ok) {
+                        link[0].setText("📖 Подробнее");
+                        Toast.makeText(context, value, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    link[0].setVisibility(View.GONE);
+                    more.removeAllViews();
+                    LinearLayout retelling = WthihPaper.page(more, WthihPaper.PAPER);
+                    WthihPaper.text(retelling, value, 16, WthihPaper.INK, null).setTextIsSelectable(true);
+                    evidence(more, evidence);
+                });
+            });
+            content.addView(more, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+
         String awards = WthihCore.awards(report);
         if (!awards.isEmpty()) {
             LinearLayout badge = WthihPaper.page(content, WthihPaper.BADGE);
@@ -255,11 +284,16 @@ class WthihSheet {
             answers.addView(block, 0, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 4));
             WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
             TextView answer = WthihPaper.text(block, "Листаю дело…", 15, WthihPaper.INK, WthihPaper.mono());
-            actions.ask(saved, question, (value, ok, evidence) -> {
+            actions.ask(saved, question, WthihStore.detailed(), (value, ok, evidence) -> {
                 asking[0] = false;
                 if (ok) {
                     input.setText("");
-                    type(answer, value, () -> evidence(block, evidence));
+                    type(answer, value, () -> {
+                        evidence(block, evidence);
+                        if (!WthihStore.detailed()) {
+                            moreLink(saved, question, block, asking);
+                        }
+                    });
                 } else {
                     answer.setText(value);
                 }
@@ -282,6 +316,30 @@ class WthihSheet {
             });
             chips.addView(chip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 4, 2, 4, 2));
         }
+    }
+
+    /** Under a short answer: the same question again, answered at length in its place. */
+    private void moreLink(JSONObject saved, String question, LinearLayout block, boolean[] asking) {
+        TextView[] link = new TextView[1];
+        link[0] = WthihPaper.link(block, "📖 Подробнее", () -> {
+            if (asking[0]) {
+                return;
+            }
+            asking[0] = true;
+            link[0].setText("Расписываю подробно…");
+            actions.ask(saved, question, true, (value, ok, evidence) -> {
+                asking[0] = false;
+                if (!ok) {
+                    link[0].setText("📖 Подробнее");
+                    Toast.makeText(context, value, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                block.removeAllViews();
+                WthihPaper.text(block, "— " + question, 13, WthihPaper.RED, WthihPaper.mono());
+                WthihPaper.text(block, value, 15, WthihPaper.INK, WthihPaper.mono()).setTextIsSelectable(true);
+                evidence(block, evidence);
+            });
+        });
     }
 
     /** Prints an answer the way a typewriter would; a tap prints the rest at once. */
